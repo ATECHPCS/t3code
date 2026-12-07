@@ -450,8 +450,25 @@ export interface ThreadListV2SettledShelfListItem {
   readonly disabled: boolean;
 }
 
+/** Folds the threads listed under a parent row: its subagents and workflow steps. */
+export interface ThreadListV2ChildToggleListItem {
+  readonly type: "v2-child-toggle";
+  readonly key: string;
+  readonly parentKey: string;
+  readonly count: number;
+  readonly expanded: boolean;
+}
+
+export interface ThreadListV2ChildThreadListItem {
+  readonly type: "v2-child-thread";
+  readonly key: string;
+  readonly thread: EnvironmentThreadShell;
+}
+
 export type ThreadListV2ListItem =
   | ThreadListV2ThreadListItem
+  | ThreadListV2ChildToggleListItem
+  | ThreadListV2ChildThreadListItem
   | ThreadListV2PendingListItem
   | ThreadListV2ProjectFolderListItem
   | ThreadListV2ProjectFolderMoreListItem
@@ -464,6 +481,8 @@ export function isThreadListV2ListItem(value: {
 }): value is ThreadListV2ListItem {
   return (
     value.type === "v2-thread" ||
+    value.type === "v2-child-toggle" ||
+    value.type === "v2-child-thread" ||
     value.type === "v2-pending" ||
     value.type === "v2-project-folder" ||
     value.type === "v2-project-folder-more" ||
@@ -496,6 +515,19 @@ export function threadListV2ListItemsAreEqual(
         previous.reorderSupported === item.reorderSupported &&
         previous.canMoveUp === item.canMoveUp &&
         previous.canMoveDown === item.canMoveDown
+      );
+    case "v2-child-toggle":
+      return (
+        previous.type === "v2-child-toggle" &&
+        previous.key === item.key &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded
+      );
+    case "v2-child-thread":
+      return (
+        previous.type === "v2-child-thread" &&
+        previous.key === item.key &&
+        previous.thread === item.thread
       );
     case "v2-pending":
       return (
@@ -576,6 +608,9 @@ export function buildThreadListV2ListItems(input: {
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
+  /** From `groupThreadListChildThreads`, keyed like `scopedThreadKey`. */
+  readonly childThreadsByParent?: ReadonlyMap<string, ReadonlyArray<EnvironmentThreadShell>>;
+  readonly expandedChildParentKeys?: ReadonlySet<string>;
   readonly resolve?: MessageResolver;
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
@@ -671,14 +706,52 @@ export function buildThreadListV2ListItems(input: {
     });
     result.push(...threadItems.slice(settledShelfHeaderIndex));
   }
-  return result.map((entry, index) => {
+  const listed = withChildThreadItems(
+    result,
+    input.childThreadsByParent,
+    input.expandedChildParentKeys,
+  );
+  return listed.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
-    const next = result[index + 1];
+    const next = listed[index + 1];
     const showTrailingDivider =
       next?.type === "v2-thread" || (next?.type === "v2-pending" && !next.showPendingDivider);
     return showTrailingDivider === entry.showTrailingDivider
       ? entry
       : { ...entry, showTrailingDivider };
+  });
+}
+
+/** Puts each parent row's fold, and its children while expanded, right under the row. */
+function withChildThreadItems(
+  items: ThreadListV2ListItem[],
+  childThreadsByParent: ReadonlyMap<string, ReadonlyArray<EnvironmentThreadShell>> | undefined,
+  expandedParentKeys: ReadonlySet<string> | undefined,
+): ThreadListV2ListItem[] {
+  if (childThreadsByParent === undefined || childThreadsByParent.size === 0) return items;
+  return items.flatMap((entry): ThreadListV2ListItem[] => {
+    if (entry.type !== "v2-thread") return [entry];
+    const parentKey = `${entry.item.thread.environmentId}:${entry.item.thread.id}`;
+    const children = childThreadsByParent.get(parentKey);
+    if (children === undefined) return [entry];
+    const expanded = expandedParentKeys?.has(parentKey) === true;
+    return [
+      entry,
+      {
+        type: "v2-child-toggle",
+        key: `v2-child-toggle:${parentKey}`,
+        parentKey,
+        count: children.length,
+        expanded,
+      },
+      ...(expanded
+        ? children.map((thread): ThreadListV2ListItem => ({
+            type: "v2-child-thread",
+            key: `v2-child-thread:${thread.environmentId}:${thread.id}`,
+            thread,
+          }))
+        : []),
+    ];
   });
 }
 

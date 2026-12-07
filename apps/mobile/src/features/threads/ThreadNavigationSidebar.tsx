@@ -86,6 +86,8 @@ import {
   renderThreadListV2ProjectFolderRow,
   ThreadListV2PendingRow,
   ThreadListV2Row,
+  ThreadListV2ChildThreadRow,
+  ThreadListV2ChildToggleRow,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
@@ -321,6 +323,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    expandedChildParentKeys,
+    toggleChildThreads,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
@@ -364,6 +368,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     items: threadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
+    childThreadsByParent,
   } = useThreadListV2({
     threads: launchingThreads,
     pendingTasks,
@@ -390,6 +395,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    expandedChildParentKeys,
   });
   const visibleThreads = threadListV2Items.flatMap((item) =>
     item.type === "v2-thread" ? [item.item.thread] : [],
@@ -680,6 +686,28 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",
         });
+      case "v2-child-toggle":
+        return (
+          <ThreadListV2ChildToggleRow
+            pane="sidebar"
+            parentKey={item.parentKey}
+            count={item.count}
+            expanded={item.expanded}
+            onToggle={(parentKey) => toggleChildThreads(parentKey, childThreadsByParent)}
+          />
+        );
+      case "v2-child-thread":
+        return (
+          <ThreadListV2ChildThreadRow
+            pane="sidebar"
+            thread={item.thread}
+            selected={
+              !activeNewTask &&
+              scopedThreadKey(item.thread.environmentId, item.thread.id) === selectedThreadKey
+            }
+            onSelectThread={handleSelectThread}
+          />
+        );
       case "v2-working-shelf":
         return (
           <ThreadListV2WorkingShelfHeader

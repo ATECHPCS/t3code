@@ -52,6 +52,8 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
       if ("expanded" in old && "expanded" in item && old.expanded !== item.expanded) return false;
       if (
         item.type !== "v2-thread" &&
+        item.type !== "v2-child-toggle" &&
+        item.type !== "v2-child-thread" &&
         item.type !== "v2-pending" &&
         item.type !== "v2-project-folder" &&
         item.type !== "v2-project-folder-more"

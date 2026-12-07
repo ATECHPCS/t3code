@@ -1,4 +1,7 @@
 {
+  "51ac9a87c96738cd": [
+    ["count", "plural", { "one": [["count"], " undertråd"], "other": [["count"], " undertrådar"] }]
+  ],
   "20bcb51b72f81d18": "Läs in ändå",
   "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",
   "1cddd78588e82fc5": "Chattar",

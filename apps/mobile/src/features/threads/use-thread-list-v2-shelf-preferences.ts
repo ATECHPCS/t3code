@@ -24,6 +24,13 @@ export function useThreadListV2ShelfPreferences() {
     () => new Set(collapsedFolders ?? []),
     [collapsedFolders],
   );
+  const expandedChildThreads = loaded
+    ? preferencesResult.value.threadListExpandedChildThreads
+    : null;
+  const expandedChildParentKeys = useMemo(
+    () => new Set(expandedChildThreads ?? []),
+    [expandedChildThreads],
+  );
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -61,6 +68,22 @@ export function useThreadListV2ShelfPreferences() {
     });
   };
 
+  // Keys of parents that no longer have children drop out, so the stored list stays small.
+  const toggleChildThreads = (parentKey: string, parentKeys: ReadonlyMap<string, unknown>) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => {
+        const expanded = current.threadListExpandedChildThreads ?? [];
+        return {
+          threadListExpandedChildThreads: [
+            ...expanded.filter((key) => key !== parentKey && parentKeys.has(key)),
+            ...(expanded.includes(parentKey) ? [] : [parentKey]),
+          ],
+        };
+      },
+    });
+  };
+
   return {
     loaded,
     settledShelfExpanded,
@@ -69,6 +92,8 @@ export function useThreadListV2ShelfPreferences() {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    expandedChildParentKeys,
+    toggleChildThreads,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,

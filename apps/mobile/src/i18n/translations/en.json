@@ -1,4 +1,11 @@
 {
+  "51ac9a87c96738cd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " child thread"], "other": [["count"], " child threads"] }
+    ]
+  ],
   "20bcb51b72f81d18": "Load anyway",
   "ff043b6f11a3c75e": "This file is too large to preview.",
   "1cddd78588e82fc5": "Chats",

@@ -1,4 +1,11 @@
 {
+  "51ac9a87c96738cd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " fil enfant"], "other": [["count"], " fils enfants"] }
+    ]
+  ],
   "20bcb51b72f81d18": "Charger quand même",
   "ff043b6f11a3c75e": "Ce fichier est trop volumineux pour être prévisualisé.",
   "1cddd78588e82fc5": "Discussions",

@@ -9,6 +9,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  groupThreadListChildThreads,
   resolveOlderSettledScopes,
   type ThreadListV2ProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -64,6 +65,8 @@ function threadListMinute(now: string) {
 type LayoutInput = Parameters<typeof buildThreadListV2Items>[0];
 
 const EMPTY_ENVIRONMENT_IDS: ReadonlySet<EnvironmentId> = new Set();
+// Mobile lists delegated tasks on their own rows, so only subagents and workflow steps nest.
+const NO_DELEGATED_UNDER_PARENT: ReadonlySet<string> = new Set();
 
 function reorderableSectionMask(
   ordered: ReadonlyArray<LayoutInput["threads"][number]>,
@@ -189,6 +192,7 @@ export function useThreadListV2(input: {
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
+  readonly expandedChildParentKeys?: ReadonlySet<string>;
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
@@ -393,6 +397,10 @@ export function useThreadListV2(input: {
     input.activeReorderEnvironmentIds,
     activeReorderDisabled,
   );
+  const childThreadsByParent = useMemo(
+    () => groupThreadListChildThreads(threads, NO_DELEGATED_UNDER_PARENT),
+    [threads],
+  );
   const items = useMemo(() => {
     const visibleReorderEnvironmentIds = visibleReorderEnvironmentIdsForMask(
       layout.items,
@@ -419,10 +427,14 @@ export function useThreadListV2(input: {
       queuedThreadKeys: input.queuedThreadKeys,
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
+      childThreadsByParent,
+      expandedChildParentKeys: input.expandedChildParentKeys,
       resolve: messages,
     });
   }, [
     layout,
+    childThreadsByParent,
+    input.expandedChildParentKeys,
     pendingTasks,
     input.workingShelfExpanded,
     input.snoozedShelfExpanded,
@@ -436,7 +448,7 @@ export function useThreadListV2(input: {
     input.shelfPreferencesLoaded,
     messages,
   ]);
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
+  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, childThreadsByParent };
 }
 
 const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();
