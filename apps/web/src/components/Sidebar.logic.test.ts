@@ -8,6 +8,8 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
+  groupSidebarChildThreads,
+  resolveSidebarChildThreadsExpanded,
   filterSidebarProjectScopeItems,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
@@ -1854,5 +1856,128 @@ describe("filterSidebarProjectScopeItems", () => {
 
     expect(filter("")).toEqual([ADD_PROJECT_SCOPE_ITEM_VALUE, "all", "p1"]);
     expect(filter("project")).toEqual(["p1"]);
+  });
+});
+
+describe("groupSidebarChildThreads", () => {
+  const remoteEnvironmentId = EnvironmentId.make("environment-remote");
+  const child = (
+    id: string,
+    createdAt: string,
+    lineage: {
+      parent?: string;
+      relationship?: "fork" | "subagent";
+      sideChat?: boolean;
+      workflowStep?: boolean;
+    } = {},
+    extra: {
+      environmentId?: EnvironmentId;
+      delegatedFrom?: string;
+      archivedAt?: string;
+    } = {},
+  ) => ({
+    id: ThreadId.make(id),
+    environmentId: extra.environmentId ?? localEnvironmentId,
+    createdAt,
+    archivedAt: extra.archivedAt ?? null,
+    delegatedFrom:
+      extra.delegatedFrom === undefined
+        ? null
+        : {
+            environmentId: localEnvironmentId,
+            threadId: ThreadId.make(extra.delegatedFrom),
+            title: "Parent",
+          },
+    lineage: {
+      parentThreadId: lineage.parent === undefined ? null : ThreadId.make(lineage.parent),
+      relationshipToParent: lineage.relationship ?? null,
+      rootThreadId: ThreadId.make("root"),
+      ...(lineage.sideChat ? { sideChat: true } : {}),
+      ...(lineage.workflowStep ? { workflowStep: true } : {}),
+    },
+  });
+
+  it("lists subagents, workflow steps and delegated tasks flat under their listed ancestor", () => {
+    const subagent = { relationship: "subagent" as const };
+    const threads = [
+      child("parent", "2026-03-09T10:00:00.000Z"),
+      child("sub-late", "2026-03-09T10:03:00.000Z", { ...subagent, parent: "parent" }),
+      child("sub-early", "2026-03-09T10:01:00.000Z", { ...subagent, parent: "parent" }),
+      child("grandchild", "2026-03-09T10:04:00.000Z", { ...subagent, parent: "sub-late" }),
+      child("step", "2026-03-09T10:05:00.000Z", {
+        ...subagent,
+        parent: "parent",
+        workflowStep: true,
+      }),
+      // Forks keep their own row, and side chats stay in the parent's side pane.
+      child("fork", "2026-03-09T10:02:00.000Z", { parent: "parent", relationship: "fork" }),
+      child("side-chat", "2026-03-09T10:02:00.000Z", { parent: "parent", sideChat: true }),
+      child(
+        "archived",
+        "2026-03-09T10:02:00.000Z",
+        { ...subagent, parent: "parent" },
+        { archivedAt: "2026-03-09T11:00:00.000Z" },
+      ),
+      child("orphan", "2026-03-09T10:02:00.000Z", { ...subagent, parent: "missing" }),
+      child(
+        "delegated",
+        "2026-03-09T10:06:00.000Z",
+        {},
+        { environmentId: remoteEnvironmentId, delegatedFrom: "parent" },
+      ),
+      // Not in delegatedUnderParent, so the list shows it on its own.
+      child(
+        "delegated-listed",
+        "2026-03-09T10:06:00.000Z",
+        {},
+        { environmentId: remoteEnvironmentId, delegatedFrom: "parent" },
+      ),
+    ];
+
+    const groups = groupSidebarChildThreads(
+      threads,
+      new Set([
+        threadKey({ environmentId: remoteEnvironmentId, threadId: ThreadId.make("delegated") }),
+      ]),
+    );
+
+    expect(
+      [...groups].map(([parentKey, children]) => [parentKey, children.map((entry) => entry.id)]),
+    ).toEqual([
+      [
+        scopedThreadKey(scopeThreadRef(localEnvironmentId, ThreadId.make("parent"))),
+        ["sub-early", "sub-late", "grandchild", "step", "delegated"],
+      ],
+    ]);
+  });
+
+  it("expands for the user's choice, or for an open child until folded on that child", () => {
+    const base = {
+      parentKey: "parent",
+      childKeys: ["child-a", "child-b"],
+      expandedParentKeys: [] as string[],
+      routeThreadKey: null as string | null,
+      dismissedRouteKey: null as string | null,
+    };
+    expect(resolveSidebarChildThreadsExpanded(base)).toBe(false);
+    expect(resolveSidebarChildThreadsExpanded({ ...base, expandedParentKeys: ["parent"] })).toBe(
+      true,
+    );
+    expect(resolveSidebarChildThreadsExpanded({ ...base, routeThreadKey: "child-b" })).toBe(true);
+    expect(resolveSidebarChildThreadsExpanded({ ...base, routeThreadKey: "parent" })).toBe(false);
+    expect(
+      resolveSidebarChildThreadsExpanded({
+        ...base,
+        routeThreadKey: "child-b",
+        dismissedRouteKey: "child-b",
+      }),
+    ).toBe(false);
+    expect(
+      resolveSidebarChildThreadsExpanded({
+        ...base,
+        routeThreadKey: "child-a",
+        dismissedRouteKey: "child-b",
+      }),
+    ).toBe(true);
   });
 });

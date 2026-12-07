@@ -184,7 +184,9 @@ import {
 import {
   applySidebarThreadDrop,
   filterSidebarV2VisibleThreads,
+  groupSidebarChildThreads,
   groupSidebarThreadsByProject,
+  resolveSidebarChildThreadsExpanded,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
@@ -269,6 +271,7 @@ import {
 } from "../composerDraftStore";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
+  ChildThreadRow,
   SidebarSearchResultRow,
   SortableThreadRow,
   type SidebarProviderEntry,
@@ -348,6 +351,9 @@ const SETTLED_TAIL_PAGE_COUNT = 25;
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const CHILD_THREADS_EXPANDED_KEY = "t3code:sidebar:child-threads-expanded";
+const NO_EXPANDED_CHILD_PARENTS: readonly string[] = [];
+const ExpandedChildParentKeys = Schema.Array(Schema.String);
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -1142,6 +1148,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeThreadRef === null
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+  const childThreadsByParent = groupSidebarChildThreads(threads, delegatedUnderParent);
+  const [expandedChildParentKeys, setExpandedChildParentKeys] = useLocalStorage(
+    CHILD_THREADS_EXPANDED_KEY,
+    NO_EXPANDED_CHILD_PARENTS,
+    ExpandedChildParentKeys,
+  );
+  // The open child whose parent the user folded; it stays folded until another child opens.
+  const [dismissedRouteChildKey, setDismissedRouteChildKey] = useState<string | null>(null);
+  const childThreadsExpanded = (parentKey: string, childKeys: readonly string[]) =>
+    resolveSidebarChildThreadsExpanded({
+      parentKey,
+      childKeys,
+      expandedParentKeys: expandedChildParentKeys,
+      routeThreadKey,
+      dismissedRouteKey: dismissedRouteChildKey,
+    });
+  const toggleChildThreads = (parentKey: string, childKeys: readonly string[]) => {
+    const expanded = childThreadsExpanded(parentKey, childKeys);
+    if (expanded && routeThreadKey !== null && childKeys.includes(routeThreadKey)) {
+      setDismissedRouteChildKey(routeThreadKey);
+    }
+    // Keys of parents that no longer have children drop out, so the stored list stays small.
+    setExpandedChildParentKeys((current) => [
+      ...current.filter((key) => key !== parentKey && childThreadsByParent.has(key)),
+      ...(expanded ? [] : [parentKey]),
+    ]);
+  };
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
@@ -1635,6 +1668,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     navigateToThread(threadRef);
   };
+  // Child rows have no place in the list's order, so they open but never join a selection.
+  const handleChildThreadClick = useStableCallback(
+    (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
+      if (isSidebarNestedLinkClick(event.target)) return;
+      navigateToThread(threadRef);
+    },
+  );
 
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
@@ -3511,6 +3551,134 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     )}
                   >
                     {(() => {
+                      const childRowsOf = (parentKey: string) => {
+                        const children = childThreadsByParent.get(parentKey);
+                        if (children === undefined) return null;
+                        const childKeys = children.map((child) =>
+                          scopedThreadKey(scopeThreadRef(child.environmentId, child.id)),
+                        );
+                        return {
+                          children,
+                          childKeys,
+                          expanded: childThreadsExpanded(parentKey, childKeys),
+                        };
+                      };
+                      // The open child's own row is highlighted in place of its parent's.
+                      const childRowIsOpen = (parentKey: string) => {
+                        const childRows = childRowsOf(parentKey);
+                        return (
+                          childRows !== null &&
+                          childRows.expanded &&
+                          routeThreadKey !== null &&
+                          childRows.childKeys.includes(routeThreadKey)
+                        );
+                      };
+                      const renderChildThreads = (parent: EnvironmentThreadShell) => {
+                        const parentKey = scopedThreadKey(
+                          scopeThreadRef(parent.environmentId, parent.id),
+                        );
+                        const childRows = childRowsOf(parentKey);
+                        if (childRows === null || dragState?.activeKey === parentKey) return null;
+                        const { children, childKeys, expanded } = childRows;
+                        const toggleRow = `children:${parentKey}`;
+                        return (
+                          <li key={toggleRow} className="list-none">
+                            <button
+                              type="button"
+                              data-sidebar-row={toggleRow}
+                              data-sidebar-parent={parentKey}
+                              aria-expanded={expanded}
+                              onClick={() => toggleChildThreads(parentKey, childKeys)}
+                              className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md ps-9 pe-2.5 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            >
+                              <ChevronDownIcon
+                                aria-hidden
+                                className={cn(
+                                  "size-3 shrink-0 transition-transform",
+                                  !expanded && "-rotate-90",
+                                )}
+                              />
+                              {gt(
+                                "{count, plural, one {{count} child thread} other {{count} child threads}}",
+                                { count: children.length },
+                              )}
+                            </button>
+                            {expanded ? (
+                              <ul role="presentation" className="flex flex-col gap-px ps-3">
+                                {children.map((child) => {
+                                  const childKey = scopedThreadKey(
+                                    scopeThreadRef(child.environmentId, child.id),
+                                  );
+                                  return (
+                                    <ChildThreadRow
+                                      key={childKey}
+                                      thread={child}
+                                      variant="folder"
+                                      navigationParent={toggleRow}
+                                      variantAction="settle"
+                                      settlementSupported={false}
+                                      snoozeSupported={false}
+                                      pinningSupported={false}
+                                      isPinned={false}
+                                      dropVerb={null}
+                                      dragOverPinned={false}
+                                      sweepAction={null}
+                                      snoozeWakeLabelText={null}
+                                      wokeAt={null}
+                                      isActive={routeThreadKey === childKey}
+                                      isRouteThread={routeThreadKey === childKey}
+                                      readOpensPullRequestsInRightPanel={
+                                        readOpensPullRequestsInRightPanel
+                                      }
+                                      jumpLabel={null}
+                                      environmentLabel={
+                                        environmentLabelById.get(child.environmentId) ?? null
+                                      }
+                                      environmentMachine={
+                                        environmentMachineById.get(child.environmentId) ?? "server"
+                                      }
+                                      project={
+                                        projectByKey.get(
+                                          `${child.environmentId}:${child.projectId}`,
+                                        ) ?? null
+                                      }
+                                      projectDisplayName={
+                                        projectDisplayNameByKey.get(
+                                          `${child.environmentId}:${child.projectId}`,
+                                        ) ?? null
+                                      }
+                                      providerEntryByInstanceId={
+                                        providerEntriesByEnvironment.get(child.environmentId) ??
+                                        EMPTY_PROVIDER_ENTRIES
+                                      }
+                                      timestampFormat={timestampFormat}
+                                      onThreadClick={handleChildThreadClick}
+                                      onThreadActivate={navigateToThread}
+                                      onStartRename={startThreadRename}
+                                      onRenameTitleChange={setRenamingTitle}
+                                      onCommitRename={commitThreadRename}
+                                      onCancelRename={cancelThreadRename}
+                                      isRenaming={renamingThreadKey === childKey}
+                                      renamingTitle={
+                                        renamingThreadKey === childKey ? renamingTitle : ""
+                                      }
+                                      onContextMenu={handleThreadContextMenu}
+                                      onSettle={attemptSettle}
+                                      onActionSweepStart={startActionSweep}
+                                      onUnsettle={attemptUnsettle}
+                                      onSnooze={attemptSnooze}
+                                      onUnsnooze={attemptUnsnooze}
+                                      onUnpin={attemptUnpin}
+                                      onAcknowledgeWoke={acknowledgeWoke}
+                                      onFileDropThreads={handleThreadFileDrop}
+                                    />
+                                  );
+                                })}
+                              </ul>
+                            ) : null}
+                          </li>
+                        );
+                      };
                       const renderThreadRow = (
                         thread: EnvironmentThreadShell,
                         section: SidebarSection,
@@ -3581,7 +3749,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : null
                             }
                             wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-                            isActive={routeRowThreadKey === threadKey}
+                            isActive={routeRowThreadKey === threadKey && !childRowIsOpen(threadKey)}
                             revealRef={
                               routeRowThreadKey === threadKey ? revealActiveRow : undefined
                             }
@@ -3649,7 +3817,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         if (item.kind === "thread") {
                           // Folders draw active rows in their own place below.
                           if (projectFolders !== null && item.section === "active") continue;
-                          items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                          const thread = threadByKey.get(item.key)!;
+                          items.push(
+                            renderThreadRow(thread, item.section),
+                            renderChildThreads(thread),
+                          );
                           continue;
                         }
                         if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -3672,6 +3844,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   "active",
                                   sidebarFolderRowId(folder.group.projectKey),
                                 ),
+                                renderChildThreads(thread),
                               );
                             }
                           }
