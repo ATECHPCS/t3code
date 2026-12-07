@@ -53,6 +53,13 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import {
+  DIRECT_PUSH_WS_METHODS,
+  DirectPushError,
+  DirectPushRegisterDeviceInput,
+  DirectPushRegisterDeviceResult,
+  DirectPushUnregisterDeviceInput,
+} from "./directPush.ts";
+import {
   EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
@@ -784,6 +791,8 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+  directPushRegisterDevice: DIRECT_PUSH_WS_METHODS.registerDevice,
+  directPushUnregisterDevice: DIRECT_PUSH_WS_METHODS.unregisterDevice,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2665,7 +2674,21 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   { error: EnvironmentAuthorizationError },
 ) {}
 
+const WsDirectPushRegisterDeviceRpc = Rpc.make(WS_METHODS.directPushRegisterDevice, {
+  payload: DirectPushRegisterDeviceInput,
+  success: DirectPushRegisterDeviceResult,
+  error: Schema.Union([DirectPushError, EnvironmentAuthorizationError]),
+});
+
+const WsDirectPushUnregisterDeviceRpc = Rpc.make(WS_METHODS.directPushUnregisterDevice, {
+  payload: DirectPushUnregisterDeviceInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([DirectPushError, EnvironmentAuthorizationError]),
+});
+
 export const WsRpcGroup = RpcGroup.make(
+  WsDirectPushRegisterDeviceRpc,
+  WsDirectPushUnregisterDeviceRpc,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
