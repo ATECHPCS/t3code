@@ -7917,6 +7917,9 @@
       }
     ]
   ],
+  "51ac9a87c96738cd": [
+    ["count", "plural", { "one": [["count"], " hilo hijo"], "other": [["count"], " hilos hijos"] }]
+  ],
   "a23adc330fb9a3a3": "Mostrar menos",
   "1c8202dc72ed807c": "Fijados",
   "3b9253caa570fffe": "Activos",

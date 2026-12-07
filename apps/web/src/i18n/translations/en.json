@@ -7778,6 +7778,13 @@
       }
     ]
   ],
+  "51ac9a87c96738cd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " child thread"], "other": [["count"], " child threads"] }
+    ]
+  ],
   "a23adc330fb9a3a3": "Show less",
   "1c8202dc72ed807c": "Pinned",
   "3b9253caa570fffe": "Active",

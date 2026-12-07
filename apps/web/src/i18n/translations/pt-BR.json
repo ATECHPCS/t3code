@@ -7917,6 +7917,13 @@
       }
     ]
   ],
+  "51ac9a87c96738cd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " thread filha"], "other": [["count"], " threads filhas"] }
+    ]
+  ],
   "a23adc330fb9a3a3": "Mostrar menos",
   "1c8202dc72ed807c": "Fixadas",
   "3b9253caa570fffe": "Ativas",

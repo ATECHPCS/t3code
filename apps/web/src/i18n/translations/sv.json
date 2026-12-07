@@ -7855,6 +7855,9 @@
       }
     ]
   ],
+  "51ac9a87c96738cd": [
+    ["count", "plural", { "one": [["count"], " undertråd"], "other": [["count"], " undertrådar"] }]
+  ],
   "a23adc330fb9a3a3": "Visa mindre",
   "1c8202dc72ed807c": "Fästa",
   "3b9253caa570fffe": "Aktiva",
