@@ -14,7 +14,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
-import { threadEnvironment } from "../../state/threads";
+import { threadEnvironment, threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -28,7 +28,7 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import { type EnvironmentId, type EnvironmentMachineKind, type ThreadId } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -37,7 +37,15 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
-import { memo, useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import {
   Platform,
   Pressable,
@@ -807,6 +815,18 @@ export const ThreadListV2ChildToggleRow = memo(function ThreadListV2ChildToggleR
 });
 
 /** A thread listed under its parent row: its title and run status, and a tap opens it. */
+/**
+ * Shells leave idle subagents out (`omitIdleSubagents`), so a listed row reads its family to
+ * find the children it lists under itself. The read is cached for the shell generation.
+ */
+function useThreadFamilyRows(environmentId: EnvironmentId, threadId: ThreadId, enabled: boolean) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the row's family in the thread family registry while the row is listed
+  useEffect(() => {
+    if (!enabled) return;
+    return threadFamilies.mount(appAtomRegistry, environmentId, threadId);
+  }, [enabled, environmentId, threadId]);
+}
+
 export const ThreadListV2ChildThreadRow = memo(function ThreadListV2ChildThreadRow(props: {
   readonly pane?: "screen" | "sidebar";
   readonly thread: EnvironmentThreadShell;
@@ -814,6 +834,7 @@ export const ThreadListV2ChildThreadRow = memo(function ThreadListV2ChildThreadR
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
 }) {
   const { thread, selected } = props;
+  const m = useMessages();
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
   const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
@@ -822,9 +843,11 @@ export const ThreadListV2ChildThreadRow = memo(function ThreadListV2ChildThreadR
     goalActive: thread.goal?.status === "active",
     unread: status === "ready" && threadHasUnseenCompletion(thread),
   });
+  const statusText = statusEntry?.label == null ? null : m(statusEntry.label);
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={statusText === null ? thread.title : `${thread.title}, ${statusText}`}
       accessibilityState={{ selected }}
       onPress={() => props.onSelectThread(thread)}
       className={cn(
@@ -844,18 +867,16 @@ export const ThreadListV2ChildThreadRow = memo(function ThreadListV2ChildThreadR
       >
         {thread.title}
       </Text>
+      {/* The title keeps the width; the status shows as its icon and is read in the label. */}
       {statusEntry ? (
-        <ThreadRowStatus
-          environmentId={thread.environmentId}
-          selected={selected}
-          value={{
-            kind: "run",
-            label: statusEntry,
-            timerStartedAt:
-              status === "preparing" || status === "working"
-                ? resolveThreadWorkingStartedAt(thread)
-                : null,
-          }}
+        <SymbolView
+          name={statusEntry.icon}
+          size={13}
+          tintColorClassName={
+            selected ? selectedThreadRowColors.iconTintClassName : statusEntry.iconTintClassName
+          }
+          type="monochrome"
+          weight="semibold"
         />
       ) : null}
     </Pressable>
@@ -1240,6 +1261,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   /** A sample row in the layout editor: no swipe actions, context menu, or live lookups. */
   readonly preview?: boolean;
 }) {
+  useThreadFamilyRows(props.thread.environmentId, props.thread.id, props.preview !== true);
   const { width: windowWidth } = useWindowDimensions();
   const metrics = useThreadRowMetrics();
   const gt = useGT();

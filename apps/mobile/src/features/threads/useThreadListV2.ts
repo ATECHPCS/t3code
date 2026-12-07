@@ -193,6 +193,8 @@ export function useThreadListV2(input: {
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
   readonly expandedChildParentKeys?: ReadonlySet<string>;
+  /** Rows that include the children `threads` leaves out, to nest under their parents. */
+  readonly childSourceThreads?: LayoutInput["threads"];
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
@@ -397,9 +399,10 @@ export function useThreadListV2(input: {
     input.activeReorderEnvironmentIds,
     activeReorderDisabled,
   );
+  const childSourceThreads = input.childSourceThreads ?? threads;
   const childThreadsByParent = useMemo(
-    () => groupThreadListChildThreads(threads, NO_DELEGATED_UNDER_PARENT),
-    [threads],
+    () => groupThreadListChildThreads(childSourceThreads, NO_DELEGATED_UNDER_PARENT),
+    [childSourceThreads],
   );
   const items = useMemo(() => {
     const visibleReorderEnvironmentIds = visibleReorderEnvironmentIdsForMask(
