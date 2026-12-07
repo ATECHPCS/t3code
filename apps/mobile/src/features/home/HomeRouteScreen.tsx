@@ -20,6 +20,7 @@ import { useProjects } from "../../state/entities";
 import {
   searchThreadShellsAtom,
   steadyNavigationThreadShellsAtom,
+  steadyThreadShellsAtom,
   useThreadListOnScreen,
 } from "../../state/threads";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
@@ -79,6 +80,7 @@ export function HomeRouteScreen() {
       visible,
     ),
   );
+  const childSourceThreads = useAtomValueWhileVisible(steadyThreadShellsAtom, visible);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
@@ -272,6 +274,7 @@ export function HomeRouteScreen() {
         selectedProjectKey={selectedProjectKey}
         selection={effectiveSelection}
         threads={threads}
+        childSourceThreads={childSourceThreads}
         visible={visible}
       />
     </>
