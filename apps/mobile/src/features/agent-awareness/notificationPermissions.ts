@@ -5,6 +5,7 @@ import { Platform } from "react-native";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { syncDirectPushRegistration } from "./directPush";
 
 export type NotificationPermissionResult =
   | { readonly type: "unsupported" }
@@ -75,6 +76,7 @@ export const requestAgentNotificationPermission: Effect.Effect<
       }),
     catch: (cause) => new NotificationPermissionRequestError({ cause }),
   });
+  if (requested.granted) void syncDirectPushRegistration();
   return requested.granted
     ? { type: "granted" }
     : { type: "denied", canAskAgain: requested.canAskAgain };
