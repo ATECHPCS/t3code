@@ -3811,6 +3811,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     key={childKey}
                                     thread={child}
                                     variant="folder"
+                                    compact
                                     layout={rowLayout}
                                     navigationParent={toggleRow}
                                     variantAction="settle"
