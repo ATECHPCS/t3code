@@ -35,6 +35,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
+import { threadFamilies } from "../state/threads";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
@@ -446,7 +447,10 @@ describe("sidebar thread click", () => {
 });
 
 describe("sidebar child threads", () => {
-  async function renderWithChild(openThread: "thread-1" | "thread-child") {
+  async function renderWithChild(
+    openThread: "thread-1" | "thread-child",
+    childOverrides: Partial<EnvironmentThreadShell> = {},
+  ) {
     window.localStorage.removeItem("t3code:sidebar:child-threads-expanded");
     const activeProject = project("active");
     const parent = threadShell(activeProject.id, 0);
@@ -459,6 +463,7 @@ describe("sidebar child threads", () => {
         relationshipToParent: "subagent" as const,
         rootThreadId: parent.id,
       },
+      ...childOverrides,
     };
     const threads = [parent, threadShell(activeProject.id, 1), child];
     const routeThreadRef: ScopedThreadRef = {
@@ -502,6 +507,31 @@ describe("sidebar child threads", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-child" }) }),
     );
+  });
+
+  it("gives a child row's width to its title, leaving the status as an icon", async () => {
+    await using screen = await renderWithChild("thread-child", { hasPendingApprovals: true });
+    await expect.element(screen.getByText("Child thread")).toBeVisible();
+    const row = document.querySelector<HTMLElement>(
+      `[data-sidebar-row="${scopedThreadKey(
+        scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread-child")),
+      )}"]`,
+    )!;
+    expect(row.querySelector("[data-status-icon] svg")).not.toBeNull();
+    expect(row.textContent?.trim()).toBe("Child thread");
+    expect(row.getAttribute("aria-label")).toContain("Approval");
+  });
+
+  it("reads the family of each listed row, whose idle children the shell leaves out", async () => {
+    using mount = vi.spyOn(threadFamilies, "mount");
+    await using screen = await renderWithChild("thread-1");
+    await expect.element(screen.getByText("Thread 0")).toBeVisible();
+    const mounted = mount.mock.calls.map(([, environmentId, threadId]) => [
+      environmentId,
+      threadId,
+    ]);
+    expect(mounted).toContainEqual([EnvironmentId.make("local"), ThreadId.make("thread-0")]);
+    expect(mounted).toContainEqual([EnvironmentId.make("local"), ThreadId.make("thread-1")]);
   });
 
   it("expands the parent of an open child and marks the child's row instead", async () => {

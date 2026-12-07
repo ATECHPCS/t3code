@@ -35,6 +35,7 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -62,6 +63,7 @@ import {
 } from "lucide-react";
 import {
   memo,
+  useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -82,7 +84,8 @@ import { useNowSecond } from "../../hooks/useNowSecond";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
-import { threadEnvironment } from "../../state/threads";
+import { threadEnvironment, threadFamilies } from "../../state/threads";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -514,6 +517,7 @@ export function SortableThreadRow(
   },
 ) {
   const { sortableId, sortableDisabled, contextDrag, ...rowProps } = props;
+  useThreadFamilyRows(rowProps.thread.environmentId, rowProps.thread.id);
   const canOperateThread = useEnvironmentScope(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
@@ -549,6 +553,18 @@ export function SortableThreadRow(
         : liveThread;
   // Keyed by variant so a card/slim switch remounts the row.
   return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
+}
+
+/**
+ * Shells leave idle subagents out (`omitIdleSubagents`), so a listed row reads its family to
+ * find the children it lists under itself. The read is cached for the shell generation.
+ */
+function useThreadFamilyRows(environmentId: EnvironmentId, threadId: ThreadId) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the row's family in the thread family registry while the row is listed
+  useEffect(
+    () => threadFamilies.mount(appAtomRegistry, environmentId, threadId),
+    [environmentId, threadId],
+  );
 }
 
 /** A row listed under its parent: it never drags, and reads its live shell like a sortable row. */
@@ -611,6 +627,8 @@ type SidebarThreadRowProps = {
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's environment and PR line under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
+  /** A child row under its parent: the title keeps the width, so the status shows as its icon. */
+  compact?: boolean | undefined;
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
@@ -1394,8 +1412,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               {title}
               {multiline ? titleLineIcons : null}
               {pinIndicator}
-              {multiline ? null : terminalStatusIcon}
-              {multiline ? null : issueBadge}
+              {multiline || props.compact ? null : terminalStatusIcon}
+              {multiline || props.compact ? null : issueBadge}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
                   <T>Regenerating title</T>
@@ -1414,7 +1432,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   <span
                     className={cn(
                       "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                      !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                      !isWoke && !props.compact && "group-any-hover/sidebar-row:opacity-0",
                     )}
                   >
                     {pendingSync ? (
@@ -1448,6 +1466,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           <T>Dismiss Woke notification</T>
                         </TooltipPopup>
                       </Tooltip>
+                    ) : props.compact && topStatus ? (
+                      // The row's accessible name already carries the status.
+                      <span
+                        data-status-icon
+                        className={cn("inline-flex items-center", topStatus.className)}
+                      >
+                        <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
+                      </span>
                     ) : inFolder && topStatus ? (
                       // Folder rows have no status line, so the status takes the time slot.
                       <span
