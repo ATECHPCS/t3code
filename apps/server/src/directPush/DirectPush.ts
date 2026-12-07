@@ -3,6 +3,7 @@
 import {
   DirectPushRegisterDeviceInput,
   type DirectPushRegisterDeviceResult,
+  type DirectPushRegisterLiveActivityInput,
   type DirectPushUnregisterDeviceInput,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -24,10 +25,18 @@ import {
   apnsAlertPayload,
   connectApns,
   isDeadDeviceToken,
-  postApnsAlert,
+  postApns,
   signApnsProviderToken,
 } from "./apns.ts";
 import { type DirectPushAlert, deviceWantsAlert, directPushAlertFor } from "./directPushAlerts.ts";
+import {
+  chooseLiveActivityDelivery,
+  type LiveActivityDecision,
+  type LiveActivityDelivered,
+  liveActivityPayload,
+  liveActivityPriority,
+  makeLiveActivityAggregate,
+} from "./directPushLiveActivity.ts";
 
 export class DirectPushStoreError extends Schema.TaggedError<DirectPushStoreError>()(
   "DirectPushStoreError",
@@ -47,6 +56,15 @@ export class DirectPushDeliveryError extends Schema.TaggedError<DirectPushDelive
   }
 }
 
+export class DirectPushUnknownDeviceError extends Schema.TaggedError<DirectPushUnknownDeviceError>()(
+  "DirectPushUnknownDeviceError",
+  { deviceId: Schema.String },
+) {
+  override get message(): string {
+    return "Register the device before its Live Activity.";
+  }
+}
+
 export class DirectPush extends Context.Service<
   DirectPush,
   {
@@ -56,6 +74,10 @@ export class DirectPush extends Context.Service<
     readonly unregisterDevice: (
       input: DirectPushUnregisterDeviceInput,
     ) => Effect.Effect<void, DirectPushStoreError>;
+    /** Stores the device's Live Activity update token and paints the card with current work. */
+    readonly registerLiveActivity: (
+      input: DirectPushRegisterLiveActivityInput,
+    ) => Effect.Effect<void, DirectPushStoreError | DirectPushUnknownDeviceError>;
     /** Feeds a thread's projected awareness state; alerts devices on qualifying transitions. */
     readonly observe: (
       threadId: ThreadId,
@@ -64,9 +86,13 @@ export class DirectPush extends Context.Service<
   }
 >()("t3/directPush/DirectPush") {}
 
-type Device = DirectPushRegisterDeviceInput;
+const StoredDevice = Schema.Struct({
+  ...DirectPushRegisterDeviceInput.fields,
+  activityPushToken: Schema.optional(Schema.String),
+});
+type Device = typeof StoredDevice.Type;
 
-const DeviceFile = Schema.Struct({ devices: Schema.Array(DirectPushRegisterDeviceInput) });
+const DeviceFile = Schema.Struct({ devices: Schema.Array(StoredDevice) });
 const decodeDeviceFile = Schema.decodeUnknownOption(Schema.fromJsonString(DeviceFile));
 const encodeDeviceFile = Schema.encodeEffect(Schema.fromJsonString(DeviceFile));
 
@@ -74,6 +100,7 @@ const PROVIDER_TOKEN_TTL_MS = 50 * 60 * 1_000;
 // Matches the relay publisher's hold: a run can end moments before its continuation starts.
 const COMPLETION_HOLD = "5 seconds";
 const APNS_REQUEST_TIMEOUT = "15 seconds";
+const COMPLETION_HOLD_MS = 5_000;
 
 const readEnv = (name: string) =>
   Config.option(Config.String(name)).pipe(
@@ -93,6 +120,14 @@ const readApnsConfig = Effect.gen(function* () {
 });
 
 const tokenSuffix = (token: string) => token.slice(-6);
+
+interface ApnsSend {
+  readonly device: Device;
+  readonly token: string;
+  readonly pushType: "alert" | "liveactivity";
+  readonly priority: "5" | "10";
+  readonly payload: unknown;
+}
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -132,7 +167,12 @@ const make = Effect.gen(function* () {
   const registerDevice: DirectPush["Service"]["registerDevice"] = Effect.fn(
     "DirectPush.registerDevice",
   )(function* (input) {
-    yield* update((next) => next.set(input.deviceId, input));
+    yield* update((next) => {
+      const activityPushToken = next.get(input.deviceId)?.activityPushToken;
+      next.set(input.deviceId, activityPushToken ? { ...input, activityPushToken } : input);
+    });
+    // A turned-off Live Activity preference ends the card now.
+    yield* requestLiveActivitySync;
     return { deliveryConfigured: (yield* readApnsConfig) !== null };
   });
 
@@ -141,6 +181,27 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     if (!devices.has(input.deviceId)) return;
     yield* update((next) => next.delete(input.deviceId));
+  });
+
+  const registerLiveActivity: DirectPush["Service"]["registerLiveActivity"] = Effect.fn(
+    "DirectPush.registerLiveActivity",
+  )(function* (input) {
+    if (!devices.has(input.deviceId)) {
+      return yield* new DirectPushUnknownDeviceError({ deviceId: input.deviceId });
+    }
+    const previousToken = devices.get(input.deviceId)?.activityPushToken;
+    if (previousToken !== input.activityPushToken) {
+      if (previousToken) {
+        deliveredByToken.delete(previousToken);
+        endReadySinceByToken.delete(previousToken);
+      }
+      yield* update((next) => {
+        const device = next.get(input.deviceId);
+        if (device)
+          next.set(input.deviceId, { ...device, activityPushToken: input.activityPushToken });
+      });
+    }
+    yield* requestLiveActivitySync;
   });
 
   let cachedProviderToken: { key: string; token: string; issuedAtMs: number } | undefined;
@@ -170,19 +231,20 @@ const make = Effect.gen(function* () {
     return token;
   });
 
-  const sendToDevice = (
+  const sendOne = (
     session: ReturnType<typeof connectApns>,
-    device: Device,
+    send: ApnsSend,
     providerToken: string,
-    payload: unknown,
   ) =>
     Effect.tryPromise({
       try: () =>
-        postApnsAlert(session, {
-          deviceToken: device.pushToken,
-          topic: device.bundleId,
+        postApns(session, {
+          deviceToken: send.token,
+          bundleId: send.device.bundleId,
+          pushType: send.pushType,
+          priority: send.priority,
           providerToken,
-          payload,
+          payload: send.payload,
         }),
       catch: (cause) => new DirectPushDeliveryError({ stage: "send", cause }),
     }).pipe(
@@ -191,20 +253,47 @@ const make = Effect.gen(function* () {
         if (response.status === 200) return Effect.succeed(false);
         if (isDeadDeviceToken(response)) return Effect.succeed(true);
         return Effect.logWarning("direct push rejected by APNs", {
-          deviceId: device.deviceId,
-          tokenSuffix: tokenSuffix(device.pushToken),
+          deviceId: send.device.deviceId,
+          pushType: send.pushType,
+          tokenSuffix: tokenSuffix(send.token),
           status: response.status,
           reason: response.reason ?? null,
         }).pipe(Effect.as(false));
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("direct push request failed", {
-          deviceId: device.deviceId,
-          tokenSuffix: tokenSuffix(device.pushToken),
+          deviceId: send.device.deviceId,
+          pushType: send.pushType,
+          tokenSuffix: tokenSuffix(send.token),
           cause: Cause.pretty(cause),
         }).pipe(Effect.as(false)),
       ),
     );
+
+  /** Sends over one HTTP/2 session per APNs environment; returns the sends whose token is dead. */
+  const sendBatch = Effect.fn("DirectPush.sendBatch")(function* (
+    apns: NonNullable<Effect.Success<typeof readApnsConfig>>,
+    sends: ReadonlyArray<ApnsSend>,
+  ) {
+    const token = yield* providerToken(apns);
+    const dead: Array<ApnsSend> = [];
+    for (const apsEnvironment of ["production", "sandbox"] as const) {
+      const group = sends.filter((send) => send.device.apsEnvironment === apsEnvironment);
+      if (group.length === 0) continue;
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => connectApns(apsEnvironment)),
+        (session) =>
+          Effect.forEach(
+            group,
+            (send) =>
+              sendOne(session, send, token).pipe(Effect.map((isDead) => isDead && dead.push(send))),
+            { concurrency: "unbounded", discard: true },
+          ),
+        (session) => Effect.sync(() => session.destroy()),
+      );
+    }
+    return dead;
+  });
 
   const deliver = Effect.fn("DirectPush.deliver")(function* (
     state: RelayAgentActivityState,
@@ -221,37 +310,28 @@ const make = Effect.gen(function* () {
       });
       return;
     }
-    const token = yield* providerToken(apns);
     const payload = apnsAlertPayload({
       environmentId: state.environmentId,
       threadId: state.threadId,
       title: alert.title,
       body: alert.body,
     });
-    const dead: Array<Device> = [];
-    for (const apsEnvironment of ["production", "sandbox"] as const) {
-      const group = targets.filter((device) => device.apsEnvironment === apsEnvironment);
-      if (group.length === 0) continue;
-      yield* Effect.acquireUseRelease(
-        Effect.sync(() => connectApns(apsEnvironment)),
-        (session) =>
-          Effect.forEach(
-            group,
-            (device) =>
-              sendToDevice(session, device, token, payload).pipe(
-                Effect.map((isDead) => isDead && dead.push(device)),
-              ),
-            { concurrency: "unbounded", discard: true },
-          ),
-        (session) => Effect.sync(() => session.destroy()),
-      );
-    }
+    const dead = yield* sendBatch(
+      apns,
+      targets.map((device) => ({
+        device,
+        token: device.pushToken,
+        pushType: "alert" as const,
+        priority: "10" as const,
+        payload,
+      })),
+    );
     if (dead.length === 0) return;
     yield* Effect.logInfo("direct push dropping devices APNs no longer accepts", {
-      deviceIds: dead.map((device) => device.deviceId),
+      deviceIds: dead.map((send) => send.device.deviceId),
     });
     yield* update((next) => {
-      for (const device of dead) {
+      for (const { device } of dead) {
         // A device that re-registered with a new token meanwhile stays.
         if (next.get(device.deviceId)?.pushToken === device.pushToken) {
           next.delete(device.deviceId);
@@ -272,6 +352,118 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  // Live Activities: one card per device, painted from every observed thread's latest state.
+  const statesByThread = new Map<ThreadId, RelayAgentActivityState>();
+  // In-memory: after a restart the server paints a stored token again before it may end it.
+  const deliveredByToken = new Map<string, LiveActivityDelivered>();
+  const endReadySinceByToken = new Map<string, number>();
+
+  const syncLiveActivitiesOnce = Effect.fn("DirectPush.syncLiveActivities")(function* () {
+    const targets = [...devices.values()].filter((device) => device.activityPushToken);
+    if (targets.length === 0) return;
+    const nowMs = (yield* DateTime.now).epochMilliseconds;
+    const aggregate = makeLiveActivityAggregate({ states: [...statesByThread.values()], nowMs });
+    const sends: Array<ApnsSend & { readonly decision: LiveActivityDecision }> = [];
+    let holdMs: number | null = null;
+    for (const device of targets) {
+      const token = device.activityPushToken!;
+      const decision = chooseLiveActivityDelivery({
+        enabled: device.preferences.liveActivitiesEnabled !== false,
+        aggregate,
+        delivered: deliveredByToken.get(token) ?? null,
+        nowMs,
+      });
+      // Like completion alerts, hold a finished card: a run can end moments before its continuation.
+      if (decision?.kind === "end" && decision.aggregate !== null) {
+        const readySince = endReadySinceByToken.get(token) ?? nowMs;
+        endReadySinceByToken.set(token, readySince);
+        const remainingMs = readySince + COMPLETION_HOLD_MS - nowMs;
+        if (remainingMs > 0) {
+          holdMs = Math.min(holdMs ?? remainingMs, remainingMs);
+          continue;
+        }
+      } else {
+        endReadySinceByToken.delete(token);
+      }
+      if (decision === null) continue;
+      sends.push({
+        device,
+        token,
+        pushType: "liveactivity",
+        priority: liveActivityPriority(decision),
+        payload: liveActivityPayload({ decision, nowSeconds: Math.floor(nowMs / 1_000) }),
+        decision,
+      });
+    }
+    if (holdMs !== null) {
+      yield* Effect.forkIn(
+        Effect.sleep(holdMs).pipe(Effect.andThen(requestLiveActivitySync)),
+        scope,
+      );
+    }
+    if (sends.length === 0) return;
+    const apns = yield* readApnsConfig;
+    if (apns === null) return;
+    const dead = new Set(yield* sendBatch(apns, sends));
+    const finished: Array<string> = [];
+    for (const send of sends) {
+      if (dead.has(send) || send.decision.kind === "end") {
+        finished.push(send.token);
+        deliveredByToken.delete(send.token);
+        endReadySinceByToken.delete(send.token);
+      } else {
+        deliveredByToken.set(send.token, {
+          aggregate: send.decision.aggregate,
+          deliveredAtMs: nowMs,
+        });
+      }
+    }
+    if (finished.length === 0) return;
+    yield* update((next) => {
+      for (const device of next.values()) {
+        if (device.activityPushToken && finished.includes(device.activityPushToken)) {
+          const { activityPushToken: _ended, ...rest } = device;
+          next.set(device.deviceId, rest);
+        }
+      }
+    });
+  });
+
+  // Coalesces bursts of awareness events into one pass at a time.
+  let syncRunning = false;
+  let syncPending = false;
+  const runLiveActivitySync: Effect.Effect<void> = Effect.suspend(() => {
+    syncPending = false;
+    return syncLiveActivitiesOnce().pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Effect.logWarning("direct push live activity sync failed", {
+              cause: Cause.pretty(cause),
+            }),
+      ),
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (syncPending) return runLiveActivitySync;
+          syncRunning = false;
+          return Effect.void;
+        }),
+      ),
+    );
+  });
+  const requestLiveActivitySync: Effect.Effect<void> = Effect.suspend(() => {
+    if (![...devices.values()].some((device) => device.activityPushToken)) return Effect.void;
+    if (syncRunning) {
+      syncPending = true;
+      return Effect.void;
+    }
+    syncRunning = true;
+    return Effect.forkIn(
+      runLiveActivitySync.pipe(Effect.ensuring(Effect.sync(() => (syncRunning = false)))),
+      scope,
+    ).pipe(Effect.asVoid);
+  });
+
   // In-memory only: after a restart each thread's first observation is a baseline, not an alert.
   const lastPhaseByThread = new Map<ThreadId, RelayAgentAwarenessPhase | null>();
   const heldCompletions = new Map<ThreadId, object>();
@@ -282,6 +474,9 @@ const make = Effect.gen(function* () {
     const previousPhase = lastPhaseByThread.get(threadId);
     const phase = state?.phase ?? null;
     lastPhaseByThread.set(threadId, phase);
+    if (state === null) statesByThread.delete(threadId);
+    else statesByThread.set(threadId, state);
+    yield* requestLiveActivitySync;
     // Settling or snoozing projects to null; only a new live phase cancels a held completion.
     if (phase !== null && phase !== "completed") heldCompletions.delete(threadId);
     const alert = directPushAlertFor({ previousPhase, state, nowMs });
@@ -306,7 +501,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return DirectPush.of({ registerDevice, unregisterDevice, observe });
+  return DirectPush.of({ registerDevice, unregisterDevice, registerLiveActivity, observe });
 });
 
 export const layer = Layer.effect(DirectPush, make);

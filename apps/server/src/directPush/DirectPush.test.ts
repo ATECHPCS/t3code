@@ -218,3 +218,45 @@ describe("DirectPush device store", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 });
+
+describe("DirectPush Live Activity tokens", () => {
+  it.effect("needs a registered device, survives re-registration, and goes with the device", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const filePath = path.join(config.stateDir, "direct-push-devices.json");
+      const readTokens = fs.readFileString(filePath).pipe(
+        Effect.map((contents) =>
+          (
+            JSON.parse(contents) as {
+              devices: Array<{ deviceId: string; activityPushToken?: string }>;
+            }
+          ).devices.map((stored) => [stored.deviceId, stored.activityPushToken ?? null]),
+        ),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const service = yield* DirectPush.DirectPush;
+          const unknown = yield* service
+            .registerLiveActivity({ deviceId: "phone", activityPushToken: "la1" })
+            .pipe(Effect.flip);
+          assert.equal(unknown._tag, "DirectPushUnknownDeviceError");
+          yield* service.registerDevice(device("phone", "aaa"));
+          yield* service.registerLiveActivity({ deviceId: "phone", activityPushToken: "la1" });
+          yield* service.registerDevice(device("phone", "bbb"));
+        }).pipe(Effect.provide(DirectPush.layer)),
+      );
+      assert.deepStrictEqual(yield* readTokens, [["phone", "la1"]]);
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const service = yield* DirectPush.DirectPush;
+          yield* service.registerLiveActivity({ deviceId: "phone", activityPushToken: "la2" });
+        }).pipe(Effect.provide(DirectPush.layer)),
+      );
+      assert.deepStrictEqual(yield* readTokens, [["phone", "la2"]]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+});

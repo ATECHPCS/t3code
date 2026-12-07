@@ -2621,6 +2621,11 @@ export const layerWsRpc = (
             Effect.as({}),
             Effect.mapError((error) => new DirectPushError({ message: error.message })),
           ),
+        [WS_METHODS.directPushRegisterLiveActivity]: (input) =>
+          directPush.registerLiveActivity(input).pipe(
+            Effect.as({}),
+            Effect.mapError((error) => new DirectPushError({ message: error.message })),
+          ),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>
