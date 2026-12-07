@@ -44,7 +44,13 @@ async function readPushToken(observed?: string): Promise<string | null> {
 }
 
 async function syncOnce(observedPushToken?: string): Promise<void> {
-  const permissions = await Notifications.getPermissionsAsync();
+  let permissions = await Notifications.getPermissionsAsync();
+  // Builds without T3 Connect hide the Notifications settings screen, so nothing else asks.
+  if (!permissions.granted && permissions.canAskAgain) {
+    permissions = await Notifications.requestPermissionsAsync({
+      ios: { allowAlert: true, allowBadge: true, allowSound: true },
+    });
+  }
   if (!permissions.granted) return;
   const pushToken = await readPushToken(observedPushToken);
   const bundleId = Constants.expoConfig?.ios?.bundleIdentifier;

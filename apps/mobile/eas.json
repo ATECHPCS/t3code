@@ -107,7 +107,10 @@
     },
     "fork": {
       "ios": {
-        "ascAppId": "6844214899"
+        "ascAppId": "6844214899",
+        "ascApiKeyPath": "/home/dev/.config/t3-fork/AuthKey_N93S5V5SWL.p8",
+        "ascApiKeyIssuerId": "a36877e9-e55f-4fce-956d-89c590715249",
+        "ascApiKeyId": "N93S5V5SWL"
       }
     }
   }
