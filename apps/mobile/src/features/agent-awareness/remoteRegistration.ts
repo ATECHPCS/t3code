@@ -48,6 +48,7 @@ import {
 } from "./agentLiveActivity";
 import { resolveCloudPublicConfig } from "../cloud/publicConfig";
 import { supportsAgentAwarenessPush } from "./capabilities";
+import { isDirectPushBuild, syncDirectPushRegistration } from "./directPush";
 import { makeRelayDeviceRegistrationRequest, resolveApsEnvironment } from "./registrationPayload";
 
 const REMOTE_ACTIVITY_REGISTRATION_RETRY_MS = 15_000;
@@ -500,10 +501,12 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
   readonly threadTitle: string;
   readonly projectTitle: string;
 }): void {
-  if (!canRegisterRemoteLiveActivities() || !relayTokenProvider) {
+  // Fork direct-push builds have no relay account; the environment updates the card itself.
+  const directPush = isDirectPushBuild();
+  if (!canRegisterRemoteLiveActivities() || (!relayTokenProvider && !directPush)) {
     return;
   }
-  if (!environmentPublishesAgentActivity(input.environmentId)) {
+  if (!directPush && !environmentPublishesAgentActivity(input.environmentId)) {
     return;
   }
   void loadPreferences()
@@ -981,6 +984,11 @@ const registerLiveActivityPushTokenValue = Effect.fn(
 )(function* (input: {
   readonly activityPushToken: string;
 }): Effect.fn.Return<boolean, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
+  if (isDirectPushBuild()) {
+    // Reads the current card's token and sends it to every connected environment.
+    yield* Effect.promise(() => syncDirectPushRegistration());
+    return true;
+  }
   const acceptedAt = registeredActivityPushTokens.get(input.activityPushToken);
   if (
     acceptedAt !== undefined &&

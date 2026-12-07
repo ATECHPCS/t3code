@@ -106,6 +106,12 @@ vi.mock("./agentLiveActivity", () => ({
   startAgentLiveActivity: widgetMocks.start,
 }));
 
+// Relay builds: the fork's direct-push path stays off.
+vi.mock("./directPush", () => ({
+  isDirectPushBuild: () => false,
+  syncDirectPushRegistration: () => Promise.resolve(),
+}));
+
 // Avoid importing the native connection stack; this gate only needs configs.
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
