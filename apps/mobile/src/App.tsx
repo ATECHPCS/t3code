@@ -39,6 +39,7 @@ import {
   setAgentNotificationPathname,
 } from "./features/agent-awareness/notificationNavigation";
 import { installDirectPushRegistration } from "./features/agent-awareness/directPush";
+import { installCarPlay } from "./features/carplay/installCarPlay";
 import {
   installAppShortcuts,
   republishAppShortcuts,
@@ -249,6 +250,7 @@ const appServiceDisposers = [
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
   installDirectPushRegistration(),
+  installCarPlay(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),

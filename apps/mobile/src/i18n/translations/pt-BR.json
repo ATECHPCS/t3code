@@ -13898,5 +13898,71 @@
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
   "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
   "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
+  "0e79ff38586718b7": "Next",
+  "16423ded43ce8891": "Approve",
+  "8b7d7d667f274a95": "Deny",
+  "9ff4d6af4ec85a86": "Reply",
+  "cd61d74e62919813": "Back",
+  "8e4277cf7192b12d": "Something went wrong.",
+  "4e385a9777b0b9cd": "CarPlay isn't available",
+  "297b8448500c4734": ["Couldn't load ", ["title"], "."],
+  "05d9be43e5639f38": "Answer it on your phone.",
+  "b03296de27f52a9b": "Approve or deny?",
+  "3e2898fbf339e1e0": "No answer. The approval is still waiting.",
+  "16c952133b1fd8d6": "Approved.",
+  "c4286d61992caace": "Denied.",
+  "e314356e5f6ec878": [["title"], " asks: ", ["question"]],
+  "7eb9da28f99a41a2": "That doesn't answer it. Answer it on your phone.",
+  "b886d70188dc75ae": ["Answer: ", ["answer"], ". Send it?"],
+  "585589489ae6f019": "Answered.",
+  "107d292eef4b8840": "No agent reply yet.",
+  "00305f5d8de99b40": "Listening…",
+  "7cb55e9beba75105": ["You said: ", ["reply"], ". Send it?"],
+  "311e4ea7a44587c3": "Sent.",
+  "a6e13c4822a7e4ce": "Cancelled.",
+  "165e45fdc634d43f": "Has a question",
+  "d53626dc67109d77": "Working",
+  "8bfff574c0072299": "Finished",
+  "8d788e95e49bb713": "No active threads.",
+  "7d933416aaf6ca40": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " thread needs you."], "other": [["count"], " threads need you."] }
+    ]
+  ],
+  "bc277ad31299771a": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " is working."], "other": [["count"], " are working."] }
+    ]
+  ],
+  "132385786593d80b": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " has finished."], "other": [["count"], " have finished."] }
+    ]
+  ],
+  "28df2c16bd5c6532": "(code omitted)",
+  "1f964f1cab583bcf": "The agent wants to run a command.",
+  "856416c886a41563": "The agent wants to read files.",
+  "c700e1952e372903": "The agent wants to change files.",
+  "981c4b9b70e37755": "The agent wants to use a tool.",
+  "9956a020a20dbf74": "The agent wants a permission.",
+  "cadc00911eeb121a": "The agent wants to continue.",
+  "12132fd9cd08863e": "The agent has a question.",
+  "c7ea1a5320124cc4": ["Options: ", ["options"], "."],
+  "6f073497fd1bd0ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more question is on your phone."],
+        "other": [["count"], " more questions are on your phone."]
+      }
+    ]
+  ]
 }
