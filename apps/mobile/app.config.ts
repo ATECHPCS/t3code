@@ -23,10 +23,9 @@ const FORK = {
   easProjectId: repoEnv.T3CODE_FORK_EAS_PROJECT_ID ?? "",
   easOwner: repoEnv.T3CODE_FORK_EAS_OWNER ?? "",
 };
-if (isForkBuild && (!FORK.appleTeamId || !FORK.easProjectId || !FORK.easOwner)) {
-  throw new Error(
-    "T3CODE_FORK=1 needs T3CODE_FORK_APPLE_TEAM_ID, T3CODE_FORK_EAS_PROJECT_ID and T3CODE_FORK_EAS_OWNER.",
-  );
+// The project ID is absent only while `eas init` creates the project.
+if (isForkBuild && (!FORK.appleTeamId || !FORK.easOwner)) {
+  throw new Error("T3CODE_FORK=1 needs T3CODE_FORK_APPLE_TEAM_ID and T3CODE_FORK_EAS_OWNER.");
 }
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
@@ -530,7 +529,9 @@ const config: ExpoConfig = {
       tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
     },
     eas: {
-      projectId: isForkBuild ? FORK.easProjectId : "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+      ...(isForkBuild && !FORK.easProjectId
+        ? {}
+        : { projectId: isForkBuild ? FORK.easProjectId : "d763fcb8-d37c-41ea-a773-b54a0ab4a454" }),
       observe: { endpointUrl: observeEndpointUrl },
     },
   },

@@ -79,6 +79,18 @@
       "ios": {
         "image": "macos-tahoe-26.6-xcode-27.1"
       }
+    },
+    "fork": {
+      "extends": "production",
+      "env": {
+        "T3CODE_FORK": "1",
+        "T3CODE_FORK_APPLE_TEAM_ID": "L227C473CG",
+        "T3CODE_FORK_EAS_PROJECT_ID": "fc4bf857-dca5-4da8-8c2d-4d5c49b67042",
+        "T3CODE_FORK_EAS_OWNER": "atechpcs",
+        "T3CODE_MOBILE_VERSION": "3.0.0",
+        "APP_VARIANT": "production"
+      },
+      "environment": "production"
     }
   },
   "submit": {
@@ -91,6 +103,11 @@
       },
       "android": {
         "track": "internal"
+      }
+    },
+    "fork": {
+      "ios": {
+        "ascAppId": "6844214899"
       }
     }
   }
