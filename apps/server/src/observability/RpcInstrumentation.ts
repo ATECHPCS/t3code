@@ -39,6 +39,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverProbe]: "server",
   [WS_METHODS.directPushRegisterDevice]: "directPush",
   [WS_METHODS.directPushUnregisterDevice]: "directPush",
+  [WS_METHODS.directPushRegisterLiveActivity]: "directPush",
   [WS_METHODS.serverGetConfig]: "server",
   [WS_METHODS.serverGetNpmRelease]: "server",
   [WS_METHODS.serverRefreshProviders]: "server",

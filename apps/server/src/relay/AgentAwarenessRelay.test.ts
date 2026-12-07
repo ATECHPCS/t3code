@@ -344,6 +344,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       DirectPush.DirectPush.of({
         registerDevice: () => Effect.die("unused registerDevice"),
         unregisterDevice: () => Effect.die("unused unregisterDevice"),
+        registerLiveActivity: () => Effect.die("unused registerLiveActivity"),
         observe: (threadId, state) =>
           Effect.sync(() => {
             directPushObservations.push({ threadId, phase: state?.phase ?? null });
