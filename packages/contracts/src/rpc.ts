@@ -57,6 +57,7 @@ import {
   DirectPushError,
   DirectPushRegisterDeviceInput,
   DirectPushRegisterDeviceResult,
+  DirectPushRegisterLiveActivityInput,
   DirectPushUnregisterDeviceInput,
 } from "./directPush.ts";
 import {
@@ -796,6 +797,7 @@ export const WS_METHODS = {
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
   directPushRegisterDevice: DIRECT_PUSH_WS_METHODS.registerDevice,
   directPushUnregisterDevice: DIRECT_PUSH_WS_METHODS.unregisterDevice,
+  directPushRegisterLiveActivity: DIRECT_PUSH_WS_METHODS.registerLiveActivity,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2708,9 +2710,16 @@ const WsDirectPushUnregisterDeviceRpc = Rpc.make(WS_METHODS.directPushUnregister
   error: Schema.Union([DirectPushError, EnvironmentAuthorizationError]),
 });
 
+const WsDirectPushRegisterLiveActivityRpc = Rpc.make(WS_METHODS.directPushRegisterLiveActivity, {
+  payload: DirectPushRegisterLiveActivityInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([DirectPushError, EnvironmentAuthorizationError]),
+});
+
 export const WsRpcGroup = RpcGroup.make(
   WsDirectPushRegisterDeviceRpc,
   WsDirectPushUnregisterDeviceRpc,
+  WsDirectPushRegisterLiveActivityRpc,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,

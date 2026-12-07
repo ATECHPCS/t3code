@@ -88,11 +88,14 @@ export const connectApns = (environment: ApsEnvironment) => {
   return session;
 };
 
-export const postApnsAlert = (
+export const postApns = (
   session: NodeHttp2.ClientHttp2Session,
   input: {
     readonly deviceToken: string;
-    readonly topic: string;
+    /** The app's bundle ID; Live Activity pushes add `.push-type.liveactivity`. */
+    readonly bundleId: string;
+    readonly pushType: "alert" | "liveactivity";
+    readonly priority: "5" | "10";
     readonly providerToken: string;
     readonly payload: unknown;
   },
@@ -102,9 +105,12 @@ export const postApnsAlert = (
       ":method": "POST",
       ":path": `/3/device/${input.deviceToken}`,
       authorization: `bearer ${input.providerToken}`,
-      "apns-topic": input.topic,
-      "apns-push-type": "alert",
-      "apns-priority": "10",
+      "apns-topic":
+        input.pushType === "liveactivity"
+          ? `${input.bundleId}.push-type.liveactivity`
+          : input.bundleId,
+      "apns-push-type": input.pushType,
+      "apns-priority": input.priority,
       "content-type": "application/json",
     });
     let status = 0;
