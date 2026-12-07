@@ -712,6 +712,49 @@ describe("buildThreadListV2ListItems", () => {
       ),
     ).toEqual([true, true, true, false, null, false]);
   });
+
+  it("folds a parent's child threads under it, listing them while it is expanded", () => {
+    const parent = layout.items[0]!.thread;
+    const parentKey = `${parent.environmentId}:${parent.id}`;
+    const child = (id: string) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        lineage: {
+          parentThreadId: parent.id,
+          relationshipToParent: "subagent",
+          rootThreadId: parent.id,
+        },
+      });
+    const childThreadsByParent = new Map([[parentKey, [child("child-1"), child("child-2")]]]);
+    const summarize = (expandedChildParentKeys: ReadonlySet<string>) =>
+      buildThreadListV2ListItems({
+        items: layout.items,
+        pendingTasks: [],
+        settledCount: layout.settledCount,
+        settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+        childThreadsByParent,
+        expandedChildParentKeys,
+      }).map((item) =>
+        item.type === "v2-thread"
+          ? `${item.item.thread.id}${item.showTrailingDivider ? " divider" : ""}`
+          : item.type === "v2-child-toggle"
+            ? `toggle ${item.count}${item.expanded ? " expanded" : ""}`
+            : item.type === "v2-child-thread"
+              ? `child ${item.thread.id}`
+              : item.type,
+      );
+
+    expect(summarize(new Set())).toEqual(["active", "toggle 2", "v2-settled-shelf", "settled"]);
+    expect(summarize(new Set([parentKey]))).toEqual([
+      "active",
+      "toggle 2 expanded",
+      "child child-1",
+      "child child-2",
+      "v2-settled-shelf",
+      "settled",
+    ]);
+  });
 });
 
 describe("pending mobile thread moves", () => {

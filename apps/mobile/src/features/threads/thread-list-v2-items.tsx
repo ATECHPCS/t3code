@@ -758,6 +758,110 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
   );
 });
 
+export const ThreadListV2ChildToggleRow = memo(function ThreadListV2ChildToggleRow(props: {
+  readonly pane?: "screen" | "sidebar";
+  readonly parentKey: string;
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly onToggle: (parentKey: string) => void;
+}) {
+  const gt = useGT();
+  const sidebarPane = props.pane === "sidebar";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: props.expanded }}
+      onPress={() => props.onToggle(props.parentKey)}
+      className={cn(
+        "min-h-8 flex-row items-center gap-2",
+        sidebarPane ? "pl-9 pr-3" : "pl-11 pr-5",
+      )}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <SymbolView
+        name="chevron.down"
+        size={12}
+        tintColorClassName={
+          sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+        }
+        type="monochrome"
+        style={{ transform: [{ rotate: props.expanded ? "0deg" : "-90deg" }] }}
+      />
+      <Text
+        className={cn(
+          "min-w-0 flex-1 text-xs font-t3-medium",
+          sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+        )}
+        numberOfLines={1}
+      >
+        {gt`${plural(
+          { count: props.count },
+          {
+            one: part`${{ count: props.count }} child thread`,
+            other: part`${{ count: props.count }} child threads`,
+          },
+        )}`}
+      </Text>
+    </Pressable>
+  );
+});
+
+/** A thread listed under its parent row: its title and run status, and a tap opens it. */
+export const ThreadListV2ChildThreadRow = memo(function ThreadListV2ChildThreadRow(props: {
+  readonly pane?: "screen" | "sidebar";
+  readonly thread: EnvironmentThreadShell;
+  readonly selected: boolean;
+  readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+}) {
+  const { thread, selected } = props;
+  const theme = useUniwindTheme();
+  const sidebarPane = props.pane === "sidebar";
+  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
+  const status = resolveThreadListV2RowStatus(thread);
+  const statusEntry = threadRowStatusLabel(status, {
+    goalActive: thread.goal?.status === "active",
+    unread: status === "ready" && threadHasUnseenCompletion(thread),
+  });
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={() => props.onSelectThread(thread)}
+      className={cn(
+        "min-h-9 flex-row items-center gap-2",
+        sidebarPane ? "pl-14 pr-3" : "pl-16 pr-5",
+      )}
+      style={({ pressed }) => [rowAppearance.style, { opacity: pressed ? 0.6 : 1 }]}
+    >
+      <Text
+        numberOfLines={1}
+        className={cn(
+          "min-w-0 flex-1 text-sm",
+          selected
+            ? selectedThreadRowColors.foregroundClassName
+            : rowAppearance.foregroundClassName,
+        )}
+      >
+        {thread.title}
+      </Text>
+      {statusEntry ? (
+        <ThreadRowStatus
+          environmentId={thread.environmentId}
+          selected={selected}
+          value={{
+            kind: "run",
+            label: statusEntry,
+            timerStartedAt:
+              status === "preparing" || status === "working"
+                ? resolveThreadWorkingStartedAt(thread)
+                : null,
+          }}
+        />
+      ) : null}
+    </Pressable>
+  );
+});
+
 const PENDING_TASK_MENU_ACTIONS: UnresolvedMenuAction[] = [
   {
     id: "delete",

@@ -83,6 +83,8 @@ import {
   renderThreadListV2ProjectFolderRow,
   ThreadListV2PendingRow,
   ThreadListV2Row,
+  ThreadListV2ChildThreadRow,
+  ThreadListV2ChildToggleRow,
   ThreadListV2SettledShelfHeader,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
@@ -451,6 +453,8 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    expandedChildParentKeys,
+    toggleChildThreads,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
@@ -494,6 +498,7 @@ export function HomeScreen(props: HomeScreenProps) {
     items: threadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
+    childThreadsByParent,
   } = useThreadListV2({
     threads: props.threads,
     pendingTasks: props.pendingTasks,
@@ -520,6 +525,7 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    expandedChildParentKeys,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
@@ -671,6 +677,29 @@ export function HomeScreen(props: HomeScreenProps) {
         onToggleShowAll: toggleProjectFolderShowAll,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
+    }
+    if (item.type === "v2-child-toggle") {
+      return (
+        <ThreadListV2ChildToggleRow
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          parentKey={item.parentKey}
+          count={item.count}
+          expanded={item.expanded}
+          onToggle={(parentKey) => toggleChildThreads(parentKey, childThreadsByParent)}
+        />
+      );
+    }
+    if (item.type === "v2-child-thread") {
+      return (
+        <ThreadListV2ChildThreadRow
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          thread={item.thread}
+          selected={
+            scopedThreadKey(item.thread.environmentId, item.thread.id) === selectedThreadKey
+          }
+          onSelectThread={selectThread}
+        />
+      );
     }
     if (item.type === "v2-working-shelf") {
       return (
