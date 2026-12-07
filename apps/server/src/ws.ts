@@ -110,6 +110,7 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
+  DirectPushError,
 } from "@t3tools/contracts";
 import {
   HttpRouter,
@@ -138,6 +139,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
+import * as DirectPush from "./directPush/DirectPush.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
@@ -1517,6 +1519,7 @@ export const layerWsRpc = (
         new WorkflowRequestError({ message: error.message });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
+      const directPush = yield* DirectPush.DirectPush;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
@@ -2477,6 +2480,15 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksGetWebhookDelivery]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
+          ),
+        [WS_METHODS.directPushRegisterDevice]: (input) =>
+          directPush
+            .registerDevice(input)
+            .pipe(Effect.mapError((error) => new DirectPushError({ message: error.message }))),
+        [WS_METHODS.directPushUnregisterDevice]: (input) =>
+          directPush.unregisterDevice(input).pipe(
+            Effect.as({}),
+            Effect.mapError((error) => new DirectPushError({ message: error.message })),
           ),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),

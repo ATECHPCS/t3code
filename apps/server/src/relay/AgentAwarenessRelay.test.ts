@@ -42,6 +42,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as DirectPush from "../directPush/DirectPush.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
@@ -174,6 +175,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   } = {},
 ) {
+  const directPushObservations: Array<{
+    readonly threadId: ThreadId;
+    readonly phase: RelayAgentActivityState["phase"] | null;
+  }> = [];
   const values = new Map<string, Uint8Array>(
     options.linked === false
       ? []
@@ -334,9 +339,29 @@ const makeTestRelay = Effect.fnUntraced(function* (
       getById: () => Effect.succeedSome(project),
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
+    Effect.provideService(
+      DirectPush.DirectPush,
+      DirectPush.DirectPush.of({
+        registerDevice: () => Effect.die("unused registerDevice"),
+        unregisterDevice: () => Effect.die("unused unregisterDevice"),
+        observe: (threadId, state) =>
+          Effect.sync(() => {
+            directPushObservations.push({ threadId, phase: state?.phase ?? null });
+          }),
+      }),
+    ),
     Effect.provide(NodeCrypto.layer),
   );
-  return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
+  return {
+    relay,
+    secrets,
+    secretReads,
+    currentShell,
+    shellReads,
+    publications,
+    catchUp,
+    directPushObservations,
+  };
 });
 
 describe("AgentAwarenessRelay", () => {
@@ -661,6 +686,22 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 2);
       assert.equal(publications[1]?.state?.threadTitle, "Renamed thread");
+    }),
+  );
+
+  it.effect("feeds direct push the projected state while the relay is unlinked", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications, directPushObservations } = yield* makeTestRelay({
+        linked: false,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, shell({ status: "completed" }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 0);
+      assert.deepStrictEqual(
+        directPushObservations.map((observation) => observation.phase),
+        ["running", "completed"],
+      );
     }),
   );
 

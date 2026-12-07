@@ -41,6 +41,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as DirectPush from "../directPush/DirectPush.ts";
 import {
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
@@ -431,6 +432,7 @@ export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
+  const directPush = yield* DirectPush.DirectPush;
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
@@ -504,6 +506,33 @@ export const make = Effect.gen(function* () {
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
+    // Read only this thread; full shell reads would make each activity event scale with all threads.
+    const threadShell = yield* readAwarenessThread(threadId);
+    yield* trackSubagentRequest(threadId, threadShell);
+    const thread =
+      threadShell === null || threadShell.archivedAt !== null
+        ? Option.none<AgentAwarenessThread>()
+        : Option.some(threadShell);
+    // Shared by direct push and the relay below, so an event reads the project and children once.
+    const readSnapshot = yield* Effect.cached(
+      Effect.gen(function* () {
+        const project = Option.isSome(thread)
+          ? yield* projects.getById(thread.value.projectId)
+          : Option.none<Project>();
+        const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
+          environmentId: yield* serverEnvironment.getEnvironmentId,
+          thread,
+          project,
+          pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
+        });
+        return { project, snapshot };
+      }),
+    );
+    // Fork-only: direct push sees every projected state, before the relay's publish gates.
+    // Subagents and side chats reach the phone through their top-level thread, as on the relay.
+    if (threadShell === null || isListedThreadLineage(threadShell.lineage)) {
+      yield* directPush.observe(threadId, (yield* readSnapshot).snapshot.state);
+    }
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
       yield* cancelPublishRetries;
@@ -579,9 +608,6 @@ export const make = Effect.gen(function* () {
       });
     });
 
-    // Read only this thread; full shell reads would make each activity event scale with all threads.
-    const threadShell = yield* readAwarenessThread(threadId);
-    yield* trackSubagentRequest(threadId, threadShell);
     if (
       threadShell !== null &&
       !isListedThreadLineage(threadShell.lineage) &&
@@ -590,19 +616,7 @@ export const make = Effect.gen(function* () {
       // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       return;
     }
-    const thread =
-      threadShell === null || threadShell.archivedAt !== null
-        ? Option.none<AgentAwarenessThread>()
-        : Option.some(threadShell);
-    const project = Option.isSome(thread)
-      ? yield* projects.getById(thread.value.projectId)
-      : Option.none<Project>();
-    const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
-      environmentId,
-      thread,
-      project,
-      pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
-    });
+    const { project, snapshot } = yield* readSnapshot;
     const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.subagentWait);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     if (
