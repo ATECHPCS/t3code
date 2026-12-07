@@ -7979,6 +7979,13 @@
       }
     ]
   ],
+  "51ac9a87c96738cd": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Unterthread"], "other": [["count"], " Unterthreads"] }
+    ]
+  ],
   "a23adc330fb9a3a3": "Weniger anzeigen",
   "1c8202dc72ed807c": "Angeheftet",
   "3b9253caa570fffe": "Aktiv",

@@ -8691,6 +8691,18 @@
       }
     ]
   ],
+  "51ac9a87c96738cd": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wątki podrzędne"],
+        "many": [["count"], " wątków podrzędnych"],
+        "one": [["count"], " wątek podrzędny"],
+        "other": [["count"], " wątku podrzędnego"]
+      }
+    ]
+  ],
   "a23adc330fb9a3a3": "Pokaż mniej",
   "1c8202dc72ed807c": "Przypięte",
   "3b9253caa570fffe": "Aktywne",
