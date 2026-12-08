@@ -145,13 +145,19 @@ const make = Effect.gen(function* () {
   const writeLock = yield* Semaphore.make(1);
   // Fork diagnostics: the service's own logs are not kept, so push outcomes go to a small file.
   const journalPath = path.join(config.stateDir, "direct-push.log");
-  const journal = (event: string, fields: Record<string, unknown>) =>
-    Effect.gen(function* () {
+  const encodeJournalLine = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+  const journal = Effect.fn("DirectPush.journal")(
+    function* (event: string, fields: Record<string, unknown>) {
       const info = yield* fs.stat(journalPath).pipe(Effect.option);
       const tooBig = Option.isSome(info) && Number(info.value.size) > 1_000_000;
-      const line = `${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`;
-      yield* fs.writeFileString(journalPath, line, tooBig ? { mode: 0o600 } : { flag: "a", mode: 0o600 });
-    }).pipe(Effect.ignore);
+      const at = DateTime.formatIso(yield* DateTime.now);
+      const line = `${yield* encodeJournalLine({ at, event, ...fields })}\n`;
+      yield* tooBig
+        ? fs.writeFileString(journalPath, line, { mode: 0o600 })
+        : fs.writeFileString(journalPath, line, { flag: "a", mode: 0o600 });
+    },
+    (effect) => Effect.ignore(effect),
+  );
 
   let devices: ReadonlyMap<string, Device> = new Map();
   if (yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false))) {
@@ -279,7 +285,7 @@ const make = Effect.gen(function* () {
         journal("apns", {
           deviceId: send.device.deviceId,
           pushType: send.pushType,
-          event: (send.payload as { aps?: { event?: string } }).aps?.event ?? null,
+          apsEvent: (send.payload as { aps?: { event?: string } }).aps?.event ?? null,
           tokenSuffix: tokenSuffix(send.token),
           status: response.status,
           reason: response.reason ?? null,
@@ -301,12 +307,17 @@ const make = Effect.gen(function* () {
           deviceId: send.device.deviceId,
           pushType: send.pushType,
           cause: Cause.pretty(cause).slice(0, 500),
-        }).pipe(Effect.andThen(Effect.logWarning("direct push request failed", {
-          deviceId: send.device.deviceId,
-          pushType: send.pushType,
-          tokenSuffix: tokenSuffix(send.token),
-          cause: Cause.pretty(cause),
-        })), Effect.as(false)),
+        }).pipe(
+          Effect.andThen(
+            Effect.logWarning("direct push request failed", {
+              deviceId: send.device.deviceId,
+              pushType: send.pushType,
+              tokenSuffix: tokenSuffix(send.token),
+              cause: Cause.pretty(cause),
+            }),
+          ),
+          Effect.as(false),
+        ),
       ),
     );
 

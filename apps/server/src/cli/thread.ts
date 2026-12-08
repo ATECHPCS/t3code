@@ -1196,12 +1196,72 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+// Fork (ATECHPCS): settle and archive from the CLI, through the same tool agents use.
+const ThreadOrganizeResult = Schema.Unknown;
+type ThreadOrganizeAction = "settle" | "unsettle" | "archive" | "unarchive";
+
+const makeThreadOrganizeCommand = (
+  action: ThreadOrganizeAction,
+  description: string,
+  done: string,
+) =>
+  Command.make(action, {
+    ...projectLocationFlags,
+    thread: threadArgument,
+    json: jsonFlag,
+  }).pipe(
+    Command.withDescription(description),
+    Command.withHandler((flags) =>
+      Effect.gen(function* () {
+        const threadId = yield* decodeThreadId(flags.thread);
+        yield* withThreadTools(
+          flags,
+          Effect.fn(`cli.thread.${action}`)(function* (tools) {
+            const result = yield* tools.call(
+              "t3_thread_organize",
+              { threadId, action },
+              ThreadOrganizeResult,
+            );
+            yield* flags.json ? printJson(result) : Console.log(done);
+          }),
+        );
+      }).pipe(reportThreadErrors),
+    ),
+  );
+
+const threadSettleCommand = makeThreadOrganizeCommand(
+  "settle",
+  "Settle a thread: mark its work done and move it out of the active list.",
+  "Settled.",
+);
+const threadUnsettleCommand = makeThreadOrganizeCommand(
+  "unsettle",
+  "Move a settled thread back to the active list.",
+  "Unsettled.",
+);
+const threadArchiveCommand = makeThreadOrganizeCommand(
+  "archive",
+  "Archive a thread: hide it from the sidebar. Unarchive restores it.",
+  "Archived.",
+);
+const threadUnarchiveCommand = makeThreadOrganizeCommand(
+  "unarchive",
+  "Restore an archived thread.",
+  "Unarchived.",
+);
+
 export const threadCommand = Command.make("thread").pipe(
-  Command.withDescription("Start, message, and read threads on the running server."),
+  Command.withDescription(
+    "Start, message, read, settle, and archive threads on the running server.",
+  ),
   Command.withSubcommands([
     threadListCommand,
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadSettleCommand,
+    threadUnsettleCommand,
+    threadArchiveCommand,
+    threadUnarchiveCommand,
   ]),
 );
