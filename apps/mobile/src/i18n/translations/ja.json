@@ -13134,21 +13134,16 @@
   "3b4425712658dc07": "設定で T3 Code に写真の追加を許可してください。",
   "9cbfb8fc9be6b579": ["プルリクエスト ", ["references"], " を監視中"],
   "8aa9ad39cfb09049": "リレーがこの環境からのエージェントアクティビティの更新を制限しています。",
-  "0e79ff38586718b7": "Next",
   "16423ded43ce8891": "Approve",
   "8b7d7d667f274a95": "Deny",
   "9ff4d6af4ec85a86": "Reply",
-  "cd61d74e62919813": "Back",
   "8e4277cf7192b12d": "Something went wrong.",
-  "4e385a9777b0b9cd": "CarPlay isn't available",
   "297b8448500c4734": ["Couldn't load ", ["title"], "."],
-  "05d9be43e5639f38": "Answer it on your phone.",
   "b03296de27f52a9b": "Approve or deny?",
   "3e2898fbf339e1e0": "No answer. The approval is still waiting.",
   "16c952133b1fd8d6": "Approved.",
   "c4286d61992caace": "Denied.",
   "e314356e5f6ec878": [["title"], " asks: ", ["question"]],
-  "7eb9da28f99a41a2": "That doesn't answer it. Answer it on your phone.",
   "b886d70188dc75ae": ["Answer: ", ["answer"], ". Send it?"],
   "585589489ae6f019": "Answered.",
   "107d292eef4b8840": "No agent reply yet.",
@@ -13157,30 +13152,6 @@
   "311e4ea7a44587c3": "Sent.",
   "a6e13c4822a7e4ce": "Cancelled.",
   "165e45fdc634d43f": "Has a question",
-  "d53626dc67109d77": "Working",
-  "8bfff574c0072299": "Finished",
-  "8d788e95e49bb713": "No active threads.",
-  "7d933416aaf6ca40": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " thread needs you."], "other": [["count"], " threads need you."] }
-    ]
-  ],
-  "bc277ad31299771a": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " is working."], "other": [["count"], " are working."] }
-    ]
-  ],
-  "132385786593d80b": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " has finished."], "other": [["count"], " have finished."] }
-    ]
-  ],
   "28df2c16bd5c6532": "(code omitted)",
   "1f964f1cab583bcf": "The agent wants to run a command.",
   "856416c886a41563": "The agent wants to read files.",
@@ -13190,14 +13161,40 @@
   "cadc00911eeb121a": "The agent wants to continue.",
   "12132fd9cd08863e": "The agent has a question.",
   "c7ea1a5320124cc4": ["Options: ", ["options"], "."],
-  "6f073497fd1bd0ff": [
+  "51bb93db2ddfa5fa": "CarPlay quick replies",
+  "dbed950a2698a248": "One reply per line. CarPlay offers them when you reply to a thread.",
+  "f6409bc4e470779f": "Confirm",
+  "d6162ef2ba629f3b": "Quick reply",
+  "26ea1bc60a71e117": "Waiting on you",
+  "3f3d43d4d8f7c4c6": "Nothing is waiting on you",
+  "f76544524c67855c": "This request can't be answered from CarPlay.",
+  "c915b24662242935": "Not approved. The approval is still waiting.",
+  "467cb460119b5561": "That doesn't answer the question.",
+  "475eaaf003bc2237": "No projects are connected.",
+  "148e28c932e325bd": ["What should the agent do in ", ["project"], "?"],
+  "b1f795d1fbb45503": ["Start a thread in ", ["project"], ": ", ["task"], ". Send it?"],
+  "7f95c68b9b602f78": "Started.",
+  "d5b789833f172dbe": ["Queued. It starts when ", ["project"], " reconnects."],
+  "8b43801def81d116": [
+    "Approving lets the agent do this: ",
+    ["what"],
+    ". Say approve again, or tap Confirm."
+  ],
+  "4a9f38eb121f442a": "Say approve again, or tap Confirm.",
+  "baa2a995e2b7f553": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " more question is on your phone."],
-        "other": [["count"], " more questions are on your phone."]
+        "one": ["It has ", ["count"], " more question."],
+        "other": ["It has ", ["count"], " more questions."]
       }
     ]
-  ]
+  ],
+  "43b0d19d6a157585": "It isn't reachable right now.",
+  "dc9b98838da7d242": "The server didn't accept it.",
+  "68487fbc8b88e76e": "That project isn't available right now.",
+  "ad4799ce7d6f2213": ["This connection can't start threads in ", ["project"], "."],
+  "511b07861ee7386d": [["project"], " has no model available."],
+  "d98b1a9a550345d8": ["No branch to start from in ", ["project"], "."]
 }

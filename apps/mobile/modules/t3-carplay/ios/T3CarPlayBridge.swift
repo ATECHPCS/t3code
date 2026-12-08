@@ -10,7 +10,7 @@ public protocol T3CarPlayAppSupporting: AnyObject {
 }
 
 /// Shared state between the JS module and the CarPlay scene. JS owns the
-/// conversation; native code keeps the screen and the audio.
+/// lists and the conversation; native code keeps the screens and the audio.
 @MainActor
 public final class T3CarPlayBridge {
   public static let shared = T3CarPlayBridge()
@@ -81,11 +81,19 @@ public final class T3CarPlayBridge {
   // MARK: CarPlay
 
   func carPlayDidConnect(_ interfaceController: CPInterfaceController) {
-    let screen = CarPlayVoiceScreen(interfaceController: interfaceController) { [weak self] buttonId in
-      self?.module?.sendEvent(T3CarPlayModule.buttonEvent, ["buttonId": buttonId])
-    }
+    let screen = CarPlayVoiceScreen(
+      interfaceController: interfaceController,
+      onButton: { [weak self] buttonId in
+        self?.module?.sendEvent(T3CarPlayModule.buttonEvent, ["buttonId": buttonId])
+      },
+      onSelect: { [weak self] key in
+        self?.module?.sendEvent(T3CarPlayModule.selectEvent, ["key": key])
+      },
+      onVoiceClosed: { [weak self] in
+        self?.module?.sendEvent(T3CarPlayModule.voiceClosedEvent, [:])
+      }
+    )
     self.screen = screen
-    screen.showStarting()
     if jsReady {
       module?.sendEvent(T3CarPlayModule.sessionEvent, ["connected": true])
       return

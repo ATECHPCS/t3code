@@ -1,7 +1,3 @@
-import {
-  hasUnseenCompletion,
-  resolveThreadListStatus,
-} from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type {
   ThreadPendingApproval,
@@ -11,17 +7,34 @@ import {
   buildPendingUserInputAnswers,
   type PendingUserInputAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
-import type { EnvironmentId, OrchestrationV2ThreadProjection, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadProjection,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { msg, part, plural } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 
 /** Lists stay short while driving. */
 export const CARPLAY_THREAD_LIMIT = 12;
+export const CARPLAY_PROJECT_LIMIT = 5;
 /** Longest agent message read aloud, in characters. */
 const SPOKEN_TEXT_LIMIT = 600;
 
-export type CarPlayThreadState = "approval" | "input" | "working" | "finished";
+export const DEFAULT_QUICK_REPLIES: ReadonlyArray<string> = [
+  "continue",
+  "looks good, merge to staging",
+  "stop",
+];
+
+/** The saved quick replies, or the defaults when none were ever saved. */
+export function quickReplies(saved: ReadonlyArray<string> | undefined): ReadonlyArray<string> {
+  return (saved ?? DEFAULT_QUICK_REPLIES).map((reply) => reply.trim()).filter(Boolean);
+}
+
+export type CarPlayThreadState = "approval" | "input";
 
 export interface CarPlayThread {
   readonly key: string;
@@ -30,61 +43,57 @@ export interface CarPlayThread {
   readonly title: string;
   readonly project: string | null;
   readonly state: CarPlayThreadState;
-  readonly updatedAt: string;
+  readonly waitingSince: string;
 }
 
 const STATE_LABEL = {
   approval: msg("Needs approval"),
   input: msg("Has a question"),
-  working: msg({ context: "agent work status" })`Working`,
-  finished: msg({ context: "agent work status" })`Finished`,
 } satisfies Record<CarPlayThreadState, unknown>;
 
-function carPlayState(shell: EnvironmentThreadShell): CarPlayThreadState | null {
-  switch (resolveThreadListStatus(shell)) {
-    case "approval":
-      return "approval";
-    case "input":
-      return "input";
-    case "preparing":
-    case "working":
-    case "waiting":
-      return "working";
-    case "ready":
-      return hasUnseenCompletion(shell) ? "finished" : null;
-    default:
-      return null;
-  }
-}
+const ownState = (shell: EnvironmentThreadShell): CarPlayThreadState | null =>
+  shell.hasPendingApprovals ? "approval" : shell.hasPendingUserInput ? "input" : null;
 
-const needsYou = (state: CarPlayThreadState) => state === "approval" || state === "input";
+const delegatedState = (shell: EnvironmentThreadShell): CarPlayThreadState | null =>
+  shell.pendingSubagentRequest === "approval"
+    ? "approval"
+    : shell.pendingSubagentRequest === "user_input"
+      ? "input"
+      : null;
 
-/** Threads worth a driver's attention: the ones that need them first, then newest first. */
+/**
+ * Threads waiting on the driver, newest first. A child thread that waits is
+ * listed itself; its parent is listed only when the waiting child has no row
+ * of its own (a provider's native subagent).
+ */
 export function selectCarPlayThreads(
   shells: ReadonlyArray<EnvironmentThreadShell>,
   projectTitles: ReadonlyMap<string, string>,
   limit = CARPLAY_THREAD_LIMIT,
 ): ReadonlyArray<CarPlayThread> {
+  const live = shells.filter((shell) => shell.archivedAt === null && shell.deletedAt === null);
+  const parentsOfWaitingChildren = new Set(
+    live
+      .filter((shell) => ownState(shell) !== null && shell.lineage.parentThreadId !== null)
+      .map((shell) => `${shell.environmentId}/${shell.lineage.parentThreadId}`),
+  );
   const threads: CarPlayThread[] = [];
-  for (const shell of shells) {
-    if (shell.archivedAt !== null || shell.deletedAt !== null) continue;
-    const state = carPlayState(shell);
+  for (const shell of live) {
+    const key = `${shell.environmentId}/${shell.id}`;
+    const state =
+      ownState(shell) ?? (parentsOfWaitingChildren.has(key) ? null : delegatedState(shell));
     if (state === null) continue;
     threads.push({
-      key: `${shell.environmentId}/${shell.id}`,
+      key,
       environmentId: shell.environmentId,
       threadId: shell.id,
       title: shell.title.trim() || m(msg("Untitled thread")),
       project: projectTitles.get(`${shell.environmentId}/${shell.projectId}`) ?? null,
       state,
-      updatedAt: shell.updatedAt,
+      waitingSince: shell.pendingUserInputAt ?? shell.updatedAt,
     });
   }
-  threads.sort(
-    (a, b) =>
-      Number(needsYou(b.state)) - Number(needsYou(a.state)) ||
-      b.updatedAt.localeCompare(a.updatedAt),
-  );
+  threads.sort((a, b) => b.waitingSince.localeCompare(a.waitingSince));
   return threads.slice(0, limit);
 }
 
@@ -93,48 +102,48 @@ export function carPlayThreadDetail(thread: CarPlayThread): string {
   return thread.project ? `${state} · ${thread.project}` : state;
 }
 
-export function spokenThreadSummary(threads: ReadonlyArray<CarPlayThread>): string {
-  if (threads.length === 0) return m(msg("No active threads."));
-  const waiting = threads.filter((thread) => needsYou(thread.state)).length;
-  const working = threads.filter((thread) => thread.state === "working").length;
-  const finished = threads.filter((thread) => thread.state === "finished").length;
-  return [
-    waiting > 0
-      ? m(
-          msg`${plural(
-            { count: waiting },
-            {
-              one: part`${{ count: waiting }} thread needs you.`,
-              other: part`${{ count: waiting }} threads need you.`,
-            },
-          )}`,
-        )
-      : null,
-    working > 0
-      ? m(
-          msg`${plural(
-            { count: working },
-            {
-              one: part`${{ count: working }} is working.`,
-              other: part`${{ count: working }} are working.`,
-            },
-          )}`,
-        )
-      : null,
-    finished > 0
-      ? m(
-          msg`${plural(
-            { count: finished },
-            {
-              one: part`${{ count: finished }} has finished.`,
-              other: part`${{ count: finished }} have finished.`,
-            },
-          )}`,
-        )
-      : null,
-  ]
-    .filter((sentence) => sentence !== null)
-    .join(" ");
+export interface CarPlayProject {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+}
+
+/** The projects most recently worked in, by their newest thread, for starting a thread. */
+export function recentCarPlayProjects(
+  projects: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly updatedAt: string;
+    readonly archivedAt?: string | null | undefined;
+  }>,
+  shells: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "updatedAt">>,
+  limit = CARPLAY_PROJECT_LIMIT,
+): ReadonlyArray<CarPlayProject> {
+  const lastUsed = new Map<string, string>();
+  for (const shell of shells) {
+    const key = `${shell.environmentId}/${shell.projectId}`;
+    const previous = lastUsed.get(key);
+    if (previous === undefined || shell.updatedAt > previous) lastUsed.set(key, shell.updatedAt);
+  }
+  return projects
+    .filter((project) => !project.archivedAt)
+    .map((project) => {
+      const key = `${project.environmentId}/${project.id}`;
+      return {
+        project: {
+          key,
+          environmentId: project.environmentId,
+          projectId: project.id,
+          title: project.title,
+        },
+        usedAt: lastUsed.get(key) ?? project.updatedAt,
+      };
+    })
+    .sort((a, b) => b.usedAt.localeCompare(a.usedAt))
+    .slice(0, limit)
+    .map(({ project }) => project);
 }
 
 /** The newest agent message, for reading aloud. */
@@ -187,7 +196,17 @@ export function spokenApproval(approval: ThreadPendingApproval): string {
   return detail ? `${ask} ${speakableText(detail, 300)}` : ask;
 }
 
-/** Whether a plain accept or decline answers it; anything else needs the phone. */
+/** What approving will let the agent do, read back before the second confirm. */
+export function spokenApprovalConfirmation(approval: ThreadPendingApproval): string {
+  // Command text is read as written; markdown stripping would drop pipes and globs.
+  const detail = (approval.detail ?? approval.reason ?? "").replace(/\s+/g, " ").trim();
+  const what = detail.length > 400 ? `${detail.slice(0, 400)}…` : detail;
+  return what
+    ? m(msg`Approving lets the agent do this: ${{ what }}. Say approve again, or tap Confirm.`)
+    : m(msg("Say approve again, or tap Confirm."));
+}
+
+/** Whether a plain accept or decline answers it; anything else stays on the phone. */
 export function canDecideFromCar(approval: ThreadPendingApproval): boolean {
   if (approval.responseCapability !== "live") return false;
   const options = approval.options;
@@ -216,6 +235,8 @@ const APPROVE_WORDS = new Set([
   "sure",
   "ok",
   "okay",
+  "confirm",
+  "confirmed",
 ]);
 const DENY_WORDS = new Set([
   "deny",
@@ -276,8 +297,8 @@ export function spokenQuestion(questions: ReadonlyArray<ThreadUserInputQuestion>
         msg`${plural(
           { count: more },
           {
-            one: part`${{ count: more }} more question is on your phone.`,
-            other: part`${{ count: more }} more questions are on your phone.`,
+            one: part`It has ${{ count: more }} more question.`,
+            other: part`It has ${{ count: more }} more questions.`,
           },
         )}`,
       ),

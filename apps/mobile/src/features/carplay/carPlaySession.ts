@@ -7,7 +7,6 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
-
 import type {
   CarPlayListenOutcome,
   CarPlayNativeModule,
@@ -19,9 +18,10 @@ import {
   parseSpokenYesNo,
   speakableText,
   spokenApproval,
+  spokenApprovalConfirmation,
   spokenQuestion,
-  spokenThreadSummary,
   spokenUserInputAnswers,
+  type CarPlayProject,
   type CarPlayThread,
 } from "./carPlayThreads";
 
@@ -33,23 +33,24 @@ const button = (id: string, title: string, systemImage: string): CarPlayPromptBu
 
 /** Read when shown, so a language switch reaches the next screen. */
 const BUTTON = {
-  get threads() {
-    return button("threads", m(msg("Threads")), "list.bullet");
-  },
-  get next() {
-    return button("next", m(msg({ context: "go to the next thread" })`Next`), "forward.fill");
-  },
   get approve() {
     return button("approve", m(msg({ context: "verb, approves a request" })`Approve`), "checkmark");
   },
   get deny() {
     return button("deny", m(msg({ context: "verb, denies a request" })`Deny`), "xmark");
   },
+  get confirm() {
+    return button(
+      "confirm",
+      m(msg({ context: "verb, confirms an approval" })`Confirm`),
+      "checkmark.seal",
+    );
+  },
   get reply() {
     return button("reply", m(msg({ context: "verb, replies to a thread" })`Reply`), "mic.fill");
   },
-  get back() {
-    return button("back", m(msg({ context: "go back" })`Back`), "chevron.backward");
+  get quick() {
+    return button("quick", m(msg("Quick reply")), "text.bubble");
   },
   get send() {
     return button("send", m(msg({ context: "verb, sends the message" })`Send`), "paperplane.fill");
@@ -58,6 +59,8 @@ const BUTTON = {
     return button("cancel", m(msg("Cancel")), "xmark");
   },
 };
+
+export const NEW_THREAD_KEY = "new-thread";
 
 const ANSWER_LISTEN = { endSilenceMs: 1200, startTimeoutMs: 7000, maxDurationMs: 10_000 };
 const DICTATION_LISTEN = { endSilenceMs: 2000, startTimeoutMs: 8000, maxDurationMs: 90_000 };
@@ -77,7 +80,9 @@ export interface CarPlayThreadDetail {
 
 type CarPlayNative = Pick<
   CarPlayNativeModule,
+  | "setRootList"
   | "showPrompt"
+  | "closeVoice"
   | "speak"
   | "stopSpeaking"
   | "listen"
@@ -89,6 +94,10 @@ type CarPlayNative = Pick<
 export interface CarPlaySessionDependencies {
   readonly native: CarPlayNative;
   readonly threads: () => ReadonlyArray<CarPlayThread>;
+  /** Calls back when the waiting threads may have changed; returns an unsubscribe. */
+  readonly watchThreads: (changed: () => void) => () => void;
+  readonly recentProjects: () => ReadonlyArray<CarPlayProject>;
+  readonly quickReplies: () => ReadonlyArray<string>;
   /** Rejects when the thread can't be loaded in time. */
   readonly loadThread: (thread: CarPlayThread) => Promise<CarPlayThreadDetail>;
   readonly respondToApproval: (
@@ -101,23 +110,27 @@ export interface CarPlaySessionDependencies {
     answers: Record<string, PendingUserInputAnswer>,
   ) => Promise<void>;
   readonly sendMessage: (thread: CarPlayThread, text: string) => Promise<void>;
+  /** "queued" means it waits for its environment to reconnect. */
+  readonly startThread: (project: CarPlayProject, text: string) => Promise<"started" | "queued">;
 }
 
-/** Thrown once the screen goes away; the loop recognizes it by its signal. */
-const aborted = () => new Error("The CarPlay screen went away.");
+/** Thrown once a flow is cancelled; flows recognize it by their signal. */
+const cancelled = () => new Error("The CarPlay flow was cancelled.");
 
 const message = (error: unknown) =>
   error instanceof Error && error.message ? error.message : m(msg("Something went wrong."));
 
 /**
- * One CarPlay connection. The home screen reads a summary and offers the
- * thread list; a thread reads its approval, question or latest agent message
- * and takes the answer by voice or by the screen's buttons.
+ * One CarPlay connection. The root list shows the threads waiting on the
+ * driver and a New thread row. Tapping a row opens the voice screen, which
+ * reads the request aloud and takes the answer from its buttons or by voice.
  */
 export class CarPlaySession {
-  private abort: AbortController | null = null;
+  private unwatch: (() => void) | null = null;
+  private shownList = "";
+  private flow: AbortController | null = null;
   private listeningFinishIds: ReadonlySet<string> | null = null;
-  private buttonWaiter: ((buttonId: string) => void) | null = null;
+  private buttonWaiter: ((buttonId: string | null) => void) | null = null;
   private pendingButton: string | null = null;
   private speaking = false;
   private shown: { title: string; buttons: ReadonlyArray<CarPlayPromptButton> } = {
@@ -127,22 +140,30 @@ export class CarPlaySession {
 
   constructor(private readonly deps: CarPlaySessionDependencies) {}
 
-  /** Runs until stop(); the screen launches into voice, as the category asks. */
-  async start(): Promise<void> {
-    if (this.abort) return;
-    const abort = new AbortController();
-    this.abort = abort;
-    try {
-      await this.loop(abort.signal);
-    } finally {
-      if (this.abort === abort) this.abort = null;
-    }
+  start(): void {
+    if (this.unwatch) return;
+    this.shownList = "";
+    this.publishList();
+    this.unwatch = this.deps.watchThreads(() => this.publishList());
   }
 
   stop(): void {
-    this.abort?.abort();
-    this.abort = null;
-    this.buttonWaiter?.("");
+    this.unwatch?.();
+    this.unwatch = null;
+    this.cancelFlow();
+  }
+
+  /** A root list row was tapped. */
+  select(key: string): Promise<void> {
+    if (key === NEW_THREAD_KEY) return this.runFlow((signal) => this.newThread(signal));
+    const thread = this.deps.threads().find((candidate) => candidate.key === key);
+    if (!thread) return Promise.resolve();
+    return this.runFlow((signal) => this.openThread(thread, signal));
+  }
+
+  /** The driver went back from the voice screen. */
+  voiceClosed(): void {
+    this.cancelFlow();
   }
 
   handleButton(buttonId: string): void {
@@ -157,42 +178,52 @@ export class CarPlaySession {
     }
   }
 
-  private async loop(signal: AbortSignal) {
-    try {
-      while (!signal.aborted) {
-        const threads = this.deps.threads();
-        const summary = spokenThreadSummary(threads);
-        const buttons = threads.length > 0 ? [BUTTON.threads, BUTTON.next] : [BUTTON.threads];
-        this.prompt(summary, buttons);
-        await this.say(summary, signal);
-        await this.release();
-        const tapped = this.takePendingButton() ?? (await this.waitForButton(signal));
-        const current = this.deps.threads();
-        const thread =
-          tapped === BUTTON.next.id ? (current[0] ?? null) : await this.chooseThread(current);
-        if (thread) await this.openThread(thread, signal);
-      }
-    } catch (error) {
-      if (!signal.aborted) {
-        this.prompt(m(msg("CarPlay isn't available")), []);
-        await this.deps.native.speak(message(error)).catch(() => {});
-      }
-    } finally {
-      await this.release();
-    }
+  private publishList() {
+    const threads = this.deps.threads();
+    const sections = [
+      {
+        header: null,
+        items: [{ key: NEW_THREAD_KEY, title: m(msg("New thread")), detail: null }],
+      },
+      {
+        header: m(msg("Waiting on you")),
+        items: threads.map((thread) => ({
+          key: thread.key,
+          title: thread.title,
+          detail: carPlayThreadDetail(thread),
+        })),
+      },
+    ];
+    const serialized = JSON.stringify(sections);
+    if (serialized === this.shownList) return;
+    this.shownList = serialized;
+    void this.deps.native.setRootList(m(msg("Nothing is waiting on you")), sections);
   }
 
-  private async chooseThread(threads: ReadonlyArray<CarPlayThread>) {
-    if (threads.length === 0) return null;
-    const key = await this.deps.native.choose(
-      m(msg("Threads")),
-      threads.map((thread) => ({
-        key: thread.key,
-        title: thread.title,
-        detail: carPlayThreadDetail(thread),
-      })),
-    );
-    return threads.find((thread) => thread.key === key) ?? null;
+  private cancelFlow() {
+    this.flow?.abort();
+    this.flow = null;
+    this.buttonWaiter?.(null);
+    this.pendingButton = null;
+    if (this.listeningFinishIds !== null) void this.deps.native.stopListening("", false);
+    if (this.speaking) void this.deps.native.stopSpeaking();
+  }
+
+  private async runFlow(run: (signal: AbortSignal) => Promise<void>) {
+    this.cancelFlow();
+    const flow = new AbortController();
+    this.flow = flow;
+    try {
+      await run(flow.signal);
+    } catch (error) {
+      if (!flow.signal.aborted) await this.deps.native.speak(message(error)).catch(() => {});
+    } finally {
+      if (this.flow === flow) {
+        this.flow = null;
+        void this.deps.native.closeVoice();
+      }
+      await this.release();
+    }
   }
 
   private async openThread(thread: CarPlayThread, signal: AbortSignal) {
@@ -214,6 +245,7 @@ export class CarPlaySession {
     return this.readAndReply(thread, detail, signal);
   }
 
+  /** Deny takes one answer; approve reads back what will run and needs a second one. */
   private async decideApproval(
     thread: CarPlayThread,
     approval: CarPlayApproval,
@@ -221,31 +253,54 @@ export class CarPlaySession {
   ) {
     const ask = spokenApproval(approval.approval);
     if (!canDecideFromCar(approval.approval)) {
-      await this.say(`${thread.title}. ${ask} ${m(msg("Answer it on your phone."))}`, signal);
+      await this.say(
+        `${thread.title}. ${ask} ${m(msg("This request can't be answered from CarPlay."))}`,
+        signal,
+      );
       return;
     }
     this.prompt(thread.title, [BUTTON.approve, BUTTON.deny]);
     await this.say(`${thread.title}. ${ask} ${m(msg("Approve or deny?"))}`, signal);
-    const answer = await this.listenFor(ANSWER_LISTEN, [], signal);
-    const decision =
-      answer.type === "button"
-        ? answer.buttonId === BUTTON.approve.id
-          ? "yes"
-          : answer.buttonId === BUTTON.deny.id
-            ? "no"
-            : null
-        : answer.type === "speech"
-          ? parseSpokenYesNo(answer.transcript)
-          : null;
-    if (decision === null) {
+    const first = this.decision(
+      await this.listenFor(ANSWER_LISTEN, [], signal),
+      BUTTON.approve.id,
+      BUTTON.deny.id,
+    );
+    if (first === null) {
       await this.say(m(msg("No answer. The approval is still waiting.")), signal);
       return;
     }
+    if (first === "no") {
+      await this.act(
+        () => this.deps.respondToApproval(approval, "decline"),
+        m(msg("Denied.")),
+        signal,
+      );
+      return;
+    }
+    this.prompt(thread.title, [BUTTON.confirm, BUTTON.cancel]);
+    await this.say(spokenApprovalConfirmation(approval.approval), signal);
+    const second = this.decision(
+      await this.listenFor(ANSWER_LISTEN, [], signal),
+      BUTTON.confirm.id,
+      BUTTON.cancel.id,
+    );
+    if (second !== "yes") {
+      await this.say(m(msg("Not approved. The approval is still waiting.")), signal);
+      return;
+    }
     await this.act(
-      () => this.deps.respondToApproval(approval, decision === "yes" ? "accept" : "decline"),
-      m(decision === "yes" ? msg("Approved.") : msg("Denied.")),
+      () => this.deps.respondToApproval(approval, "accept"),
+      m(msg("Approved.")),
       signal,
     );
+  }
+
+  private decision(outcome: CarPlayListenOutcome, yesId: string, noId: string) {
+    if (outcome.type === "button") {
+      return outcome.buttonId === yesId ? "yes" : outcome.buttonId === noId ? "no" : null;
+    }
+    return outcome.type === "speech" ? parseSpokenYesNo(outcome.transcript) : null;
   }
 
   private async answerQuestion(
@@ -255,26 +310,32 @@ export class CarPlaySession {
   ) {
     const question = spokenQuestion(request.questions);
     if (request.questions.length !== 1 || request.responseCapability !== "live") {
-      await this.say(`${thread.title}. ${question} ${m(msg("Answer it on your phone."))}`, signal);
+      await this.say(
+        `${thread.title}. ${question} ${m(msg("This request can't be answered from CarPlay."))}`,
+        signal,
+      );
       return;
     }
-    this.prompt(thread.title, [BUTTON.back]);
+    this.prompt(thread.title, [BUTTON.reply, BUTTON.quick]);
     await this.say(m(msg`${{ title: thread.title }} asks: ${{ question }}`), signal);
-    const heard = await this.listenFor(DICTATION_LISTEN, [], signal);
-    if (heard.type !== "speech") return;
-    const answers = spokenUserInputAnswers(request.questions, heard.transcript);
+    const options = request.questions[0]!.options.map((option) => option.label);
+    const answer = await this.takeReply(thread.title, options, signal);
+    if (answer === null) return;
+    const answers = spokenUserInputAnswers(request.questions, answer.text);
     if (answers === null) {
-      await this.say(m(msg("That doesn't answer it. Answer it on your phone.")), signal);
+      await this.say(m(msg("That doesn't answer the question.")), signal);
       return;
     }
     if (
+      answer.dictated &&
       !(await this.confirm(
-        m(msg`Answer: ${{ answer: heard.transcript }}. Send it?`),
+        m(msg`Answer: ${{ answer: answer.text }}. Send it?`),
         thread.title,
         signal,
       ))
-    )
+    ) {
       return;
+    }
     await this.act(
       () => this.deps.answerUserInput(thread, request, answers),
       m(msg("Answered.")),
@@ -287,38 +348,98 @@ export class CarPlaySession {
     detail: CarPlayThreadDetail,
     signal: AbortSignal,
   ) {
-    this.prompt(thread.title, [BUTTON.reply, BUTTON.back]);
+    this.prompt(thread.title, [BUTTON.reply, BUTTON.quick]);
     const body = detail.latestMessage
       ? speakableText(detail.latestMessage)
       : m(msg("No agent reply yet."));
     const question = detail.userInput ? ` ${spokenQuestion(detail.userInput.questions)}` : "";
     await this.say(`${thread.title}. ${body}${question}`, signal);
-    await this.release();
-    const tapped = this.takePendingButton() ?? (await this.waitForButton(signal));
-    if (tapped !== BUTTON.reply.id) return;
-
-    this.prompt(m(msg("Listening…")), [BUTTON.send, BUTTON.cancel]);
-    const heard = await this.listenFor(DICTATION_LISTEN, [BUTTON.send.id], signal);
-    if (heard.type !== "speech") return;
+    const reply = await this.takeReply(thread.title, [], signal);
+    if (reply === null) return;
     if (
+      reply.dictated &&
       !(await this.confirm(
-        m(msg`You said: ${{ reply: heard.transcript }}. Send it?`),
+        m(msg`You said: ${{ reply: reply.text }}. Send it?`),
         thread.title,
         signal,
       ))
-    )
+    ) {
       return;
-    await this.act(() => this.deps.sendMessage(thread, heard.transcript), m(msg("Sent.")), signal);
+    }
+    await this.act(() => this.deps.sendMessage(thread, reply.text), m(msg("Sent.")), signal);
+  }
+
+  /** Waits for Reply (dictation) or Quick reply (a list); null when the driver backs out. */
+  private async takeReply(
+    title: string,
+    options: ReadonlyArray<string>,
+    signal: AbortSignal,
+  ): Promise<{ readonly text: string; readonly dictated: boolean } | null> {
+    await this.release();
+    const tapped = this.takePendingButton() ?? (await this.waitForButton(signal));
+    if (tapped === BUTTON.quick.id) {
+      const choices = [...options, ...this.deps.quickReplies()];
+      const key = await this.deps.native.choose(
+        m(msg("Quick reply")),
+        choices.map((text, index) => ({ key: String(index), title: text, detail: null })),
+      );
+      if (signal.aborted) throw cancelled();
+      const text = key === null ? undefined : choices[Number(key)];
+      return text === undefined ? null : { text, dictated: false };
+    }
+    if (tapped !== BUTTON.reply.id) return null;
+    this.prompt(m(msg("Listening…")), [BUTTON.send, BUTTON.cancel]);
+    const heard = await this.listenFor(DICTATION_LISTEN, [BUTTON.send.id], signal);
+    this.prompt(title, []);
+    return heard.type === "speech" ? { text: heard.transcript, dictated: true } : null;
+  }
+
+  private async newThread(signal: AbortSignal) {
+    const projects = this.deps.recentProjects();
+    if (projects.length === 0) {
+      this.prompt(m(msg("New thread")), []);
+      await this.say(m(msg("No projects are connected.")), signal);
+      return;
+    }
+    const key = await this.deps.native.choose(
+      m(msg("New thread")),
+      projects.map((project) => ({ key: project.key, title: project.title, detail: null })),
+    );
+    if (signal.aborted) throw cancelled();
+    const project = projects.find((candidate) => candidate.key === key);
+    if (!project) return;
+    this.prompt(project.title, [BUTTON.send, BUTTON.cancel]);
+    await this.say(m(msg`What should the agent do in ${{ project: project.title }}?`), signal);
+    const heard = await this.listenFor(DICTATION_LISTEN, [BUTTON.send.id], signal);
+    if (heard.type !== "speech") return;
+    const question = m(
+      msg`Start a thread in ${{ project: project.title }}: ${{ task: heard.transcript }}. Send it?`,
+    );
+    if (!(await this.confirm(question, project.title, signal))) return;
+    let outcome: "started" | "queued";
+    try {
+      outcome = await this.deps.startThread(project, heard.transcript);
+    } catch (error) {
+      await this.say(message(error), signal);
+      return;
+    }
+    await this.say(
+      outcome === "started"
+        ? m(msg("Started."))
+        : m(msg`Queued. It starts when ${{ project: project.title }} reconnects.`),
+      signal,
+    );
   }
 
   private async confirm(question: string, title: string, signal: AbortSignal) {
     this.prompt(title, [BUTTON.send, BUTTON.cancel]);
     await this.say(question, signal);
-    const answer = await this.listenFor(ANSWER_LISTEN, [], signal);
     const confirmed =
-      answer.type === "button"
-        ? answer.buttonId === BUTTON.send.id
-        : answer.type === "speech" && parseSpokenYesNo(answer.transcript) === "yes";
+      this.decision(
+        await this.listenFor(ANSWER_LISTEN, [], signal),
+        BUTTON.send.id,
+        BUTTON.cancel.id,
+      ) === "yes";
     if (!confirmed) await this.say(m(msg("Cancelled.")), signal);
     return confirmed;
   }
@@ -326,10 +447,11 @@ export class CarPlaySession {
   private async act(run: () => Promise<void>, done: string, signal: AbortSignal) {
     try {
       await run();
-      await this.say(done, signal);
     } catch (error) {
       await this.say(message(error), signal);
+      return;
     }
+    await this.say(done, signal);
   }
 
   private prompt(title: string, buttons: ReadonlyArray<CarPlayPromptButton>, listening = false) {
@@ -338,7 +460,7 @@ export class CarPlaySession {
   }
 
   private async say(text: string, signal: AbortSignal) {
-    if (signal.aborted) throw aborted();
+    if (signal.aborted) throw cancelled();
     if (this.pendingButton !== null) return;
     this.speaking = true;
     try {
@@ -346,7 +468,7 @@ export class CarPlaySession {
     } finally {
       this.speaking = false;
     }
-    if (signal.aborted) throw aborted();
+    if (signal.aborted) throw cancelled();
   }
 
   private async listenFor(
@@ -356,7 +478,7 @@ export class CarPlaySession {
   ): Promise<CarPlayListenOutcome> {
     const tapped = this.takePendingButton();
     if (tapped !== null) return { type: "button", buttonId: tapped };
-    if (signal.aborted) throw aborted();
+    if (signal.aborted) throw cancelled();
     this.listeningFinishIds = new Set(finishButtonIds);
     this.prompt(this.shown.title, this.shown.buttons, true);
     let outcome: CarPlayListenOutcome;
@@ -364,9 +486,9 @@ export class CarPlaySession {
       outcome = await this.deps.native.listen({ ...timing, hints: [] });
     } finally {
       this.listeningFinishIds = null;
-      this.prompt(this.shown.title, this.shown.buttons);
+      if (!signal.aborted) this.prompt(this.shown.title, this.shown.buttons);
     }
-    if (signal.aborted) throw aborted();
+    if (signal.aborted) throw cancelled();
     return outcome;
   }
 
@@ -376,7 +498,7 @@ export class CarPlaySession {
     return tapped;
   }
 
-  /** Idle screens hold no audio session, as CarPlay asks of voice apps. */
+  /** A screen waiting for a tap holds no audio session, as CarPlay asks of voice apps. */
   private release() {
     return this.deps.native.endConversation().catch(() => {});
   }
@@ -385,7 +507,7 @@ export class CarPlaySession {
     return new Promise<string>((resolve, reject) => {
       this.buttonWaiter = (buttonId) => {
         this.buttonWaiter = null;
-        if (signal.aborted) reject(aborted());
+        if (buttonId === null || signal.aborted) reject(cancelled());
         else resolve(buttonId);
       };
     });

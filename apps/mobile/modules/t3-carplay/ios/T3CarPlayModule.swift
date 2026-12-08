@@ -25,16 +25,23 @@ struct ListChoiceRecord: Record {
   @Field var detail: String?
 }
 
+struct ListSectionRecord: Record {
+  @Field var header: String?
+  @Field var items: [ListChoiceRecord] = []
+}
+
 /// JS side of the CarPlay screen; the conversation lives in
 /// apps/mobile/src/features/carplay.
 public final class T3CarPlayModule: Module {
   static let sessionEvent = "onCarPlaySession"
   static let buttonEvent = "onVoiceButton"
+  static let selectEvent = "onListSelect"
+  static let voiceClosedEvent = "onVoiceClosed"
 
   public func definition() -> ModuleDefinition {
     Name("T3CarPlay")
 
-    Events(Self.sessionEvent, Self.buttonEvent)
+    Events(Self.sessionEvent, Self.buttonEvent, Self.selectEvent, Self.voiceClosedEvent)
 
     OnDestroy {
       DispatchQueue.main.async {
@@ -45,6 +52,22 @@ public final class T3CarPlayModule: Module {
     // Main-queue functions touch main-actor UI and audio state.
     AsyncFunction("markReady") {
       MainActor.assumeIsolated { T3CarPlayBridge.shared.markReady(module: self) }
+    }.runOnQueue(.main)
+
+    AsyncFunction("setRootList") { (emptyTitle: String, sections: [ListSectionRecord]) in
+      let shown = sections.map { section in
+        CarPlayListSection(
+          header: section.header,
+          items: section.items.map { CarPlayListChoice(key: $0.key, title: $0.title, detail: $0.detail) }
+        )
+      }
+      MainActor.assumeIsolated {
+        T3CarPlayBridge.shared.screen?.setRootList(emptyTitle: emptyTitle, sections: shown)
+      }
+    }.runOnQueue(.main)
+
+    AsyncFunction("closeVoice") {
+      MainActor.assumeIsolated { T3CarPlayBridge.shared.screen?.closeVoice() }
     }.runOnQueue(.main)
 
     AsyncFunction("showPrompt") { (prompt: PromptRecord) in

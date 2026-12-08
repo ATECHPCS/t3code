@@ -4,14 +4,17 @@ import {
   type AtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import { CommandId, MessageId } from "@t3tools/contracts";
-import Constants from "expo-constants";
 import * as Option from "effect/Option";
-import type { Atom } from "effect/reactivity";
-import { Platform } from "react-native";
+import { AsyncResult, type Atom } from "effect/reactivity";
+import { msg } from "gt-react-native";
+
+import { m } from "../../i18n/messages";
 
 import { uuidv4 } from "../../lib/uuid";
 import { getCarPlayModule } from "../../native/carPlay";
+import { isCarPlayBuild } from "./carPlayBuild";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentProjects } from "../../state/projects";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import {
@@ -22,16 +25,22 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { CarPlaySession, type CarPlayThreadDetail } from "./carPlaySession";
-import { latestAgentMessage, selectCarPlayThreads, type CarPlayThread } from "./carPlayThreads";
+import {
+  latestAgentMessage,
+  quickReplies,
+  recentCarPlayProjects,
+  selectCarPlayThreads,
+  type CarPlayThread,
+} from "./carPlayThreads";
+import { startCarPlayThread } from "./startCarPlayThread";
 
 /** A cold launch from CarPlay reads cached rows within moments; the live thread may take longer. */
 const THREAD_LOAD_WAIT_MS = 8_000;
 /** Keeps the opened thread subscribed while the driver answers it. */
 const THREAD_HOLD_MS = 120_000;
 
-function isCarPlayBuild(): boolean {
-  return Platform.OS === "ios" && Constants.expoConfig?.extra?.carPlay === true;
-}
+// Child threads included: a child waiting on the driver gets its own row.
+const shellsAtom = environmentThreadShells.visibleThreadShellsAtom;
 
 function readThreads(): ReadonlyArray<CarPlayThread> {
   const projectTitles = new Map(
@@ -39,9 +48,23 @@ function readThreads(): ReadonlyArray<CarPlayThread> {
       .get(environmentProjects.projectsAtom)
       .map((project) => [`${project.environmentId}/${project.id}`, project.title]),
   );
-  return selectCarPlayThreads(
-    appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
-    projectTitles,
+  return selectCarPlayThreads(appAtomRegistry.get(shellsAtom), projectTitles);
+}
+
+function watchThreads(changed: () => void) {
+  const unsubscribers = [
+    appAtomRegistry.subscribe(shellsAtom, changed),
+    appAtomRegistry.subscribe(environmentProjects.projectsAtom, changed),
+  ];
+  return () => {
+    for (const unsubscribe of unsubscribers) unsubscribe();
+  };
+}
+
+function readQuickReplies() {
+  const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+  return quickReplies(
+    AsyncResult.isSuccess(preferences) ? preferences.value.carPlayQuickReplies : undefined,
   );
 }
 
@@ -78,7 +101,7 @@ async function loadThread(thread: CarPlayThread): Promise<CarPlayThreadDetail> {
     THREAD_LOAD_WAIT_MS,
   );
   const projection = Option.getOrNull(state.data);
-  if (projection === null) throw new Error("It isn't reachable right now.");
+  if (projection === null) throw new Error(m(msg("It isn't reachable right now.")));
 
   const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(ref));
   const own = requests?.approvals[0];
@@ -108,16 +131,23 @@ async function run<W, A, E>(command: AtomCommand<W, A, E>, input: W) {
   const result = await runAtomCommand(appAtomRegistry, command, input, { label: "carplay" });
   if (result._tag === "Success") return;
   const failure = squashAtomCommandFailure(result);
-  throw failure instanceof Error ? failure : new Error("The server didn't accept it.");
+  throw failure instanceof Error ? failure : new Error(m(msg("The server didn't accept it.")));
 }
 
-/** Fork builds only: drives the CarPlay voice screen from the app's thread state. */
+/** Fork builds only: drives the CarPlay thread list and voice screen from the app's state. */
 export function installCarPlay(): () => void {
   const native = isCarPlayBuild() ? getCarPlayModule() : null;
   if (!native) return () => {};
   const session = new CarPlaySession({
     native,
     threads: readThreads,
+    watchThreads,
+    recentProjects: () =>
+      recentCarPlayProjects(
+        appAtomRegistry.get(environmentProjects.projectsAtom),
+        appAtomRegistry.get(shellsAtom),
+      ),
+    quickReplies: readQuickReplies,
     loadThread,
     respondToApproval: ({ environmentId, threadId, approval }, decision) =>
       run(threadEnvironment.respondToApproval, {
@@ -138,15 +168,18 @@ export function installCarPlay(): () => void {
         text,
         attachments: [],
         // Never steer a running turn from the car; the reply waits its turn.
-        dispatchMode: thread.state === "working" ? "queue" : "auto",
+        dispatchMode: "queue",
         createdAt: new Date().toISOString(),
       }),
+    startThread: startCarPlayThread,
   });
   const subscriptions = [
     native.addListener("onCarPlaySession", ({ connected }) => {
-      if (connected) void session.start();
+      if (connected) session.start();
       else session.stop();
     }),
+    native.addListener("onListSelect", ({ key }) => void session.select(key)),
+    native.addListener("onVoiceClosed", () => session.voiceClosed()),
     native.addListener("onVoiceButton", ({ buttonId }) => session.handleButton(buttonId)),
   ];
   void native.markReady();

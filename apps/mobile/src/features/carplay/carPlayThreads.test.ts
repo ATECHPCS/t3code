@@ -7,17 +7,22 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 
 import { makeThreadShellFixture } from "../../test-fixtures";
 import {
+  carPlayThreadDetail,
+  DEFAULT_QUICK_REPLIES,
   latestAgentMessage,
   parseSpokenYesNo,
+  quickReplies,
+  recentCarPlayProjects,
   selectCarPlayThreads,
   speakableText,
-  spokenThreadSummary,
+  spokenApprovalConfirmation,
   spokenUserInputAnswers,
 } from "./carPlayThreads";
 
@@ -50,16 +55,15 @@ function shell(
 describe("selectCarPlayThreads", () => {
   const projects = new Map([[`${environmentId}/${projectId}`, "t3code"]]);
 
-  it("lists threads that need the driver first, then the newest, and leaves out idle ones", () => {
+  it("lists only threads waiting on the driver, newest first", () => {
     const threads = selectCarPlayThreads(
       [
         shell("idle", "2026-12-07T10:05:00.000Z"),
-        shell("old-work", "2026-12-07T10:00:00.000Z", { runtime: running }),
-        shell("new-work", "2026-12-07T10:03:00.000Z", { runtime: running }),
+        shell("working", "2026-12-07T10:03:00.000Z", { runtime: running }),
         shell("question", "2026-12-07T09:00:00.000Z", { hasPendingUserInput: true }),
         shell("approval", "2026-12-07T09:30:00.000Z", { hasPendingApprovals: true }),
         shell("archived", "2026-12-07T11:00:00.000Z", {
-          runtime: running,
+          hasPendingApprovals: true,
           archivedAt: "2026-12-07T11:00:00.000Z",
         }),
       ],
@@ -68,37 +72,74 @@ describe("selectCarPlayThreads", () => {
     expect(threads.map((thread) => [thread.threadId, thread.state, thread.project])).toEqual([
       ["approval", "approval", "t3code"],
       ["question", "input", "t3code"],
-      ["new-work", "working", "t3code"],
-      ["old-work", "working", "t3code"],
+    ]);
+    expect(carPlayThreadDetail(threads[0]!)).toBe("Needs approval · t3code");
+  });
+
+  it("lists a waiting child thread instead of its parent", () => {
+    const parentId = ThreadId.make("parent");
+    const parent = shell("parent", "2026-12-07T10:00:00.000Z", {
+      pendingSubagentRequest: "approval",
+    });
+    const child = shell("child", "2026-12-07T10:01:00.000Z", {
+      hasPendingApprovals: true,
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+      },
+    });
+    expect(selectCarPlayThreads([parent, child], projects).map((t) => t.threadId)).toEqual([
+      "child",
+    ]);
+    // A native subagent has no row of its own, so its parent stands in for it.
+    expect(selectCarPlayThreads([parent], projects).map((t) => [t.threadId, t.state])).toEqual([
+      ["parent", "approval"],
     ]);
   });
 
   it("keeps the list short", () => {
     const shells = Array.from({ length: 20 }, (_, index) =>
       shell(`t${index}`, `2026-12-07T10:${String(index).padStart(2, "0")}:00.000Z`, {
-        runtime: running,
+        hasPendingApprovals: true,
       }),
     );
-    expect(selectCarPlayThreads(shells, projects, 5).map((thread) => thread.threadId)).toEqual([
+    expect(selectCarPlayThreads(shells, projects, 3).map((thread) => thread.threadId)).toEqual([
       "t19",
       "t18",
       "t17",
-      "t16",
-      "t15",
     ]);
   });
+});
 
-  it("summarizes the list for reading aloud", () => {
-    const threads = selectCarPlayThreads(
+describe("recentCarPlayProjects", () => {
+  it("orders projects by their newest thread and leaves out archived ones", () => {
+    const project = (id: string, updatedAt: string, archivedAt: string | null = null) => ({
+      environmentId,
+      id: ProjectId.make(id),
+      title: id,
+      updatedAt,
+      archivedAt,
+    });
+    const recent = recentCarPlayProjects(
       [
-        shell("a", "2026-12-07T10:00:00.000Z", { hasPendingApprovals: true }),
-        shell("b", "2026-12-07T10:01:00.000Z", { runtime: running }),
-        shell("c", "2026-12-07T10:02:00.000Z", { runtime: running }),
+        project("a", "2026-12-01T00:00:00.000Z"),
+        project("b", "2026-12-02T00:00:00.000Z"),
+        project("c", "2026-12-03T00:00:00.000Z", "2026-12-04T00:00:00.000Z"),
+        project("d", "2026-11-01T00:00:00.000Z"),
       ],
-      projects,
+      [{ environmentId, projectId: ProjectId.make("d"), updatedAt: "2026-12-06T00:00:00.000Z" }],
+      2,
     );
-    expect(spokenThreadSummary(threads)).toBe("1 thread needs you. 2 are working.");
-    expect(spokenThreadSummary([])).toBe("No active threads.");
+    expect(recent.map((entry) => entry.title)).toEqual(["d", "b"]);
+  });
+});
+
+describe("quickReplies", () => {
+  it("offers the defaults until replies are saved, and drops blank lines", () => {
+    expect(quickReplies(undefined)).toEqual(DEFAULT_QUICK_REPLIES);
+    expect(quickReplies([" ship it ", "", "stop"])).toEqual(["ship it", "stop"]);
+    expect(quickReplies([])).toEqual([]);
   });
 });
 
@@ -125,6 +166,20 @@ describe("speech", () => {
     const long = `${"This sentence is long enough. ".repeat(10)}Tail`;
     expect(speakableText(long, 100)).toBe(
       "This sentence is long enough. This sentence is long enough. This sentence is long enough.…",
+    );
+  });
+
+  it("reads back the command before the second approval", () => {
+    expect(
+      spokenApprovalConfirmation({
+        requestId: RuntimeRequestId.make("r"),
+        requestKind: "command",
+        createdAt: "2026-12-07T10:00:00.000Z",
+        detail: "git push origin   staging | tee log",
+        responseCapability: "live",
+      }),
+    ).toBe(
+      "Approving lets the agent do this: git push origin staging | tee log. Say approve again, or tap Confirm.",
     );
   });
 
