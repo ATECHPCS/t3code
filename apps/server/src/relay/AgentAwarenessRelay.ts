@@ -46,6 +46,8 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as DirectPush from "../directPush/DirectPush.ts";
+import { type DirectPushRequest, directPushRequestFrom } from "../directPush/directPushRequests.ts";
+import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import {
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
@@ -440,6 +442,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
   const directPush = yield* DirectPush.DirectPush;
+  const projectionStore = yield* ProjectionStoreV2.ProjectionStoreV2;
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
@@ -567,7 +570,12 @@ export const make = Effect.gen(function* () {
     // Fork-only: direct push sees every projected state, before the relay's publish gates.
     // Subagents and side chats reach the phone through their top-level thread, as on the relay.
     if (threadShell === null || isListedThreadLineage(threadShell.lineage)) {
-      yield* directPush.observe(threadId, (yield* readSnapshot).snapshot.state);
+      const { snapshot } = yield* readSnapshot;
+      yield* directPush.observe(
+        threadId,
+        snapshot.state,
+        yield* directPushRequestFor(threadId, threadShell, snapshot),
+      );
     }
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
@@ -782,6 +790,66 @@ export const make = Effect.gen(function* () {
     yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
       new Map(publishedStates).set(threadId, publishIdentity),
     );
+  });
+
+  // Fork-only: requests never change once made, so each waiting thread's answer is read once.
+  const directPushRequests = new Map<
+    ThreadId,
+    { readonly key: string; readonly request: DirectPushRequest | null }
+  >();
+  const directPushRequestFor = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    threadShell: AgentAwarenessThread | null,
+    snapshot: ReturnType<typeof resolveAgentAwarenessRelayPublishSnapshot>,
+  ) {
+    const phase = snapshot.state?.phase;
+    if (phase !== "waiting_for_approval" && phase !== "waiting_for_input") {
+      directPushRequests.delete(threadId);
+      return null;
+    }
+    // A subagent's wait is answered on the subagent's own thread, as the app's child approvals do.
+    const subagentWait = snapshot.subagentWait;
+    const childThreadId =
+      subagentWait === null
+        ? null
+        : ([...subagentRequests].find(
+            ([, entry]) =>
+              entry.topLevelThreadId === threadId && entry.requestId === subagentWait.requestId,
+          )?.[0] ?? null);
+    const owner =
+      subagentWait !== null
+        ? childThreadId === null
+          ? null
+          : { threadId: childThreadId, requestId: subagentWait.requestId }
+        : threadShell?.pendingRuntimeRequest
+          ? { threadId, requestId: threadShell.pendingRuntimeRequest.id }
+          : null;
+    if (owner === null) {
+      directPushRequests.delete(threadId);
+      return null;
+    }
+    const key = `${owner.threadId}\n${owner.requestId}`;
+    const cached = directPushRequests.get(threadId);
+    if (cached?.key === key) return cached.request;
+    const request = yield* projectionStore
+      .getRuntimeResponseContext(owner.threadId, owner.requestId)
+      .pipe(
+        Effect.map((context) =>
+          directPushRequestFrom({
+            threadId: owner.threadId,
+            request: context.request,
+            item: context.item,
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logDebug("direct push request read failed", {
+            threadId: owner.threadId,
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as(null)),
+        ),
+      );
+    directPushRequests.set(threadId, { key, request });
+    return request;
   });
 
   const readAwarenessThread = (threadId: ThreadId) =>

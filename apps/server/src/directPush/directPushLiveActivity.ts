@@ -6,6 +6,9 @@ import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
+import type { ThreadId } from "@t3tools/contracts";
+
+import type { DirectPushRequest } from "./directPushRequests.ts";
 
 /** The app's `createLiveActivity("AgentActivity", …)` name; ActivityKit content-state is `{ name, props }`. */
 const LIVE_ACTIVITY_NAME = "AgentActivity";
@@ -23,8 +26,19 @@ const MAX_ACTIVITY_ROWS = 5;
 const MAX_SUMMARY_TEXT_LENGTH = 120;
 const MAX_STATUS_TEXT_LENGTH = 40;
 const MAX_DEEP_LINK_LENGTH = 512;
+// APNs rejects a Live Activity payload over 4 KB; the props travel as an escaped JSON string.
+const MAX_ENCODED_PROPS_BYTES = 3_200;
 
-export type LiveActivityAggregate = RelayAgentActivityAggregateState;
+/** Fork additions are optional so older app builds, which ignore unknown props, keep working. */
+export type LiveActivityRow = RelayAgentActivityAggregateRow & {
+  readonly approvalRequestId?: string;
+  /** The thread that owns the request; a waiting subagent's own thread, not the row's. */
+  readonly approvalThreadId?: string;
+  readonly approvalSummary?: string;
+};
+export type LiveActivityAggregate = Omit<RelayAgentActivityAggregateState, "activities"> & {
+  readonly activities: ReadonlyArray<LiveActivityRow>;
+};
 
 const isTerminal = (state: RelayAgentActivityState) =>
   state.phase === "completed" || state.phase === "failed";
@@ -84,7 +98,12 @@ function sanitizeDeepLink(value: string): string {
   return truncate(trimmed, MAX_DEEP_LINK_LENGTH);
 }
 
-function aggregateRow(state: RelayAgentActivityState): RelayAgentActivityAggregateRow {
+function aggregateRow(
+  state: RelayAgentActivityState,
+  request: DirectPushRequest | undefined,
+): LiveActivityRow {
+  const approval =
+    state.phase === "waiting_for_approval" && request?.kind === "approval" ? request : null;
   return {
     environmentId: state.environmentId,
     threadId: state.threadId,
@@ -95,6 +114,25 @@ function aggregateRow(state: RelayAgentActivityState): RelayAgentActivityAggrega
     status: truncate(statusForPhase(state.phase), MAX_STATUS_TEXT_LENGTH),
     updatedAt: state.updatedAt,
     deepLink: sanitizeDeepLink(state.deepLink),
+    ...(approval
+      ? {
+          approvalRequestId: approval.approvalRequestId,
+          approvalThreadId: approval.threadId,
+          approvalSummary: truncate(approval.approvalSummary, MAX_SUMMARY_TEXT_LENGTH),
+        }
+      : {}),
+  };
+}
+
+const encodedPropsBytes = (aggregate: LiveActivityAggregate) =>
+  new TextEncoder().encode(JSON.stringify(JSON.stringify(aggregate))).length;
+
+// Summaries go first when the card would not fit; the ids still let a button answer.
+function withinPayloadBudget(aggregate: LiveActivityAggregate): LiveActivityAggregate {
+  if (encodedPropsBytes(aggregate) <= MAX_ENCODED_PROPS_BYTES) return aggregate;
+  return {
+    ...aggregate,
+    activities: aggregate.activities.map(({ approvalSummary: _dropped, ...row }) => row),
   };
 }
 
@@ -104,8 +142,11 @@ const newestFirst = (a: RelayAgentActivityState, b: RelayAgentActivityState) =>
 /** The card's content for this server's threads, or null when nothing is worth showing. */
 export function makeLiveActivityAggregate(input: {
   readonly states: ReadonlyArray<RelayAgentActivityState>;
+  readonly requests?: ReadonlyMap<ThreadId, DirectPushRequest>;
   readonly nowMs: number;
 }): LiveActivityAggregate | null {
+  const row = (state: RelayAgentActivityState) =>
+    aggregateRow(state, input.requests?.get(state.threadId));
   const active = input.states.filter(
     (state) => !isTerminal(state) && !isExpired(state, input.nowMs),
   );
@@ -120,20 +161,20 @@ export function makeLiveActivityAggregate(input: {
       subtitle: newest.phase === "failed" ? "Agent work failed" : "Agent work completed",
       activeCount: 0,
       updatedAt: newest.updatedAt,
-      activities: recentTerminal.slice(0, MAX_ACTIVITY_ROWS).map(aggregateRow),
+      activities: recentTerminal.slice(0, MAX_ACTIVITY_ROWS).map(row),
     };
   }
   const displayed = [
     ...active.toSorted((a, b) => phasePriority(a.phase) - phasePriority(b.phase)),
     ...recentTerminal,
   ].slice(0, MAX_ACTIVITY_ROWS);
-  return {
+  return withinPayloadBudget({
     title: "T3 Code",
     subtitle: "Agent work in progress",
     activeCount: active.length,
     updatedAt: [...active, ...recentTerminal].toSorted(newestFirst)[0]!.updatedAt,
-    activities: displayed.map(aggregateRow),
-  };
+    activities: displayed.map(row),
+  });
 }
 
 const needsAttention = (aggregate: LiveActivityAggregate) =>

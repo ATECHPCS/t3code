@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 
 import {
@@ -81,6 +81,53 @@ describe("makeLiveActivityAggregate", () => {
 
   it("expires running rows after two hours", () => {
     assert.isNull(aggregateOf(state("a", "running", "2026-12-07T09:59:00.000Z")));
+  });
+});
+
+describe("Live Activity approval rows", () => {
+  const approval = {
+    kind: "approval" as const,
+    threadId: ThreadId.make("child"),
+    approvalRequestId: RuntimeRequestId.make("req-1"),
+    approvalSummary: "pnpm test",
+  };
+
+  it("adds the approval to a row waiting for it", () => {
+    const aggregate = makeLiveActivityAggregate({
+      states: [state("a", "waiting_for_approval"), state("b", "running")],
+      requests: new Map([
+        [ThreadId.make("a"), approval],
+        [ThreadId.make("b"), approval],
+      ]),
+      nowMs: NOW_MS,
+    });
+    const [waiting, running] = aggregate?.activities ?? [];
+    assert.equal(waiting?.approvalRequestId, "req-1");
+    assert.equal(waiting?.approvalThreadId, "child");
+    assert.equal(waiting?.approvalSummary, "pnpm test");
+    assert.isUndefined(running?.approvalRequestId);
+  });
+
+  it("drops summaries before the payload outgrows APNs' limit", () => {
+    const states = ["a", "b", "c", "d", "e"].map((thread) => state(thread, "waiting_for_approval"));
+    const aggregate = makeLiveActivityAggregate({
+      states: states.map((entry) => ({
+        ...entry,
+        threadTitle: "t".repeat(120),
+        projectTitle: "p".repeat(120),
+      })),
+      requests: new Map(
+        states.map((entry) => [entry.threadId, { ...approval, approvalSummary: "s".repeat(200) }]),
+      ),
+      nowMs: NOW_MS,
+    })!;
+    assert.isTrue(aggregate.activities.every((row) => row.approvalSummary === undefined));
+    assert.isTrue(aggregate.activities.every((row) => row.approvalRequestId === "req-1"));
+    const payload = liveActivityPayload({
+      decision: { kind: "update", aggregate, urgent: true },
+      nowSeconds: NOW_MS / 1_000,
+    });
+    assert.isBelow(new TextEncoder().encode(JSON.stringify(payload)).length, 4_096);
   });
 });
 

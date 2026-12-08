@@ -5,7 +5,12 @@ import type { RelayAgentActivityState, RelayAgentAwarenessPhase } from "@t3tools
 
 const TERMINAL_ALERT_FRESHNESS_MS = 2 * 60 * 1_000;
 
-type AlertPhase = "waiting_for_approval" | "waiting_for_input" | "completed" | "failed";
+export type DirectPushAlertPhase =
+  | "waiting_for_approval"
+  | "waiting_for_input"
+  | "completed"
+  | "failed";
+type AlertPhase = DirectPushAlertPhase;
 
 export interface DirectPushAlert {
   readonly phase: AlertPhase;
