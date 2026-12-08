@@ -36,11 +36,14 @@ export function apnsAlertPayload(input: {
   readonly threadId: ThreadId;
   readonly title: string;
   readonly body: string;
+  /** Approval and input requests are time-sensitive, so Siri announces them (e.g. in CarPlay). */
+  readonly timeSensitive: boolean;
 }) {
   return {
     aps: {
       alert: { title: input.title, body: input.body },
       sound: "default",
+      "interruption-level": input.timeSensitive ? "time-sensitive" : "active",
       "thread-id": `${input.environmentId}/${input.threadId}`,
     },
     body: {

@@ -315,6 +315,7 @@ const make = Effect.gen(function* () {
       threadId: state.threadId,
       title: alert.title,
       body: alert.body,
+      timeSensitive: alert.phase === "waiting_for_approval" || alert.phase === "waiting_for_input",
     });
     const dead = yield* sendBatch(
       apns,
