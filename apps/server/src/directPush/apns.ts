@@ -4,6 +4,9 @@ import * as NodeHttp2 from "node:http2";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
+import type { DirectPushAlertPhase } from "./directPushAlerts.ts";
+import type { DirectPushRequest } from "./directPushRequests.ts";
+
 export type ApsEnvironment = "sandbox" | "production";
 
 const apnsOrigin = (environment: ApsEnvironment) =>
@@ -30,26 +33,60 @@ export function signApnsProviderToken(input: {
   return `${signingInput}.${signature.toString("base64url")}`;
 }
 
-/** Same shape the hosted relay sends, so the app's notification handler opens the thread. */
+const ALERT_CATEGORY = { approval: "T3_APPROVAL", input: "T3_INPUT", done: "T3_DONE" } as const;
+
+function requestFields(request: DirectPushRequest | null) {
+  if (request === null) return {};
+  return request.kind === "approval"
+    ? {
+        threadId: request.threadId,
+        approvalRequestId: request.approvalRequestId,
+        approvalSummary: request.approvalSummary,
+      }
+    : {
+        threadId: request.threadId,
+        requestId: request.requestId,
+        question: request.question,
+        options: request.options,
+      };
+}
+
+/**
+ * The relay's shape plus an actionable category. `body` is the userInfo the app reads; for a
+ * waiting subagent its `threadId` is the subagent's (which owns the request), while `deepLink`
+ * and the notification group stay on the top-level thread.
+ */
 export function apnsAlertPayload(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly title: string;
   readonly body: string;
-  /** Approval and input requests are time-sensitive, so Siri announces them (e.g. in CarPlay). */
-  readonly timeSensitive: boolean;
+  readonly phase: DirectPushAlertPhase;
+  /** Set only when it matches the phase's kind. */
+  readonly request: DirectPushRequest | null;
 }) {
+  const kind =
+    input.phase === "waiting_for_approval"
+      ? "approval"
+      : input.phase === "waiting_for_input"
+        ? "input"
+        : "done";
+  const request = input.request?.kind === kind ? input.request : null;
   return {
     aps: {
       alert: { title: input.title, body: input.body },
       sound: "default",
-      "interruption-level": input.timeSensitive ? "time-sensitive" : "active",
+      category: ALERT_CATEGORY[kind],
+      // Siri announces time-sensitive alerts (e.g. in CarPlay) and they break through Focus.
+      "interruption-level": kind === "done" ? "active" : "time-sensitive",
       "thread-id": `${input.environmentId}/${input.threadId}`,
     },
     body: {
       environmentId: input.environmentId,
       threadId: input.threadId,
       deepLink: `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`,
+      kind,
+      ...requestFields(request),
     },
   };
 }

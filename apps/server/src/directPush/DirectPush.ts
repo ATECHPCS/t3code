@@ -29,6 +29,7 @@ import {
   signApnsProviderToken,
 } from "./apns.ts";
 import { type DirectPushAlert, deviceWantsAlert, directPushAlertFor } from "./directPushAlerts.ts";
+import type { DirectPushRequest } from "./directPushRequests.ts";
 import {
   chooseLiveActivityDelivery,
   type LiveActivityDecision,
@@ -82,6 +83,8 @@ export class DirectPush extends Context.Service<
     readonly observe: (
       threadId: ThreadId,
       state: RelayAgentActivityState | null,
+      /** The request behind a waiting state, for notification and Live Activity actions. */
+      request: DirectPushRequest | null,
     ) => Effect.Effect<void>;
   }
 >()("t3/directPush/DirectPush") {}
@@ -298,6 +301,7 @@ const make = Effect.gen(function* () {
   const deliver = Effect.fn("DirectPush.deliver")(function* (
     state: RelayAgentActivityState,
     alert: DirectPushAlert,
+    request: DirectPushRequest | null,
   ) {
     const targets = [...devices.values()].filter((device) =>
       deviceWantsAlert(device.preferences, alert.phase),
@@ -315,7 +319,8 @@ const make = Effect.gen(function* () {
       threadId: state.threadId,
       title: alert.title,
       body: alert.body,
-      timeSensitive: alert.phase === "waiting_for_approval" || alert.phase === "waiting_for_input",
+      phase: alert.phase,
+      request,
     });
     const dead = yield* sendBatch(
       apns,
@@ -341,8 +346,12 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const deliverSafely = (state: RelayAgentActivityState, alert: DirectPushAlert) =>
-    deliver(state, alert).pipe(
+  const deliverSafely = (
+    state: RelayAgentActivityState,
+    alert: DirectPushAlert,
+    request: DirectPushRequest | null,
+  ) =>
+    deliver(state, alert, request).pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.void
@@ -354,7 +363,10 @@ const make = Effect.gen(function* () {
     );
 
   // Live Activities: one card per device, painted from every observed thread's latest state.
-  const statesByThread = new Map<ThreadId, RelayAgentActivityState>();
+  const statesByThread = new Map<
+    ThreadId,
+    { readonly state: RelayAgentActivityState; readonly request: DirectPushRequest | null }
+  >();
   // In-memory: after a restart the server paints a stored token again before it may end it.
   const deliveredByToken = new Map<string, LiveActivityDelivered>();
   const endReadySinceByToken = new Map<string, number>();
@@ -363,7 +375,15 @@ const make = Effect.gen(function* () {
     const targets = [...devices.values()].filter((device) => device.activityPushToken);
     if (targets.length === 0) return;
     const nowMs = (yield* DateTime.now).epochMilliseconds;
-    const aggregate = makeLiveActivityAggregate({ states: [...statesByThread.values()], nowMs });
+    const aggregate = makeLiveActivityAggregate({
+      states: [...statesByThread.values()].map((entry) => entry.state),
+      requests: new Map(
+        [...statesByThread].flatMap(([threadId, entry]) =>
+          entry.request ? [[threadId, entry.request] as const] : [],
+        ),
+      ),
+      nowMs,
+    });
     const sends: Array<ApnsSend & { readonly decision: LiveActivityDecision }> = [];
     let holdMs: number | null = null;
     for (const device of targets) {
@@ -470,37 +490,39 @@ const make = Effect.gen(function* () {
   const heldCompletions = new Map<ThreadId, object>();
 
   // Untraced: runs for every awareness event, inside the relay's per-thread publish span.
-  const observe: DirectPush["Service"]["observe"] = Effect.fnUntraced(function* (threadId, state) {
-    const nowMs = (yield* DateTime.now).epochMilliseconds;
-    const previousPhase = lastPhaseByThread.get(threadId);
-    const phase = state?.phase ?? null;
-    lastPhaseByThread.set(threadId, phase);
-    if (state === null) statesByThread.delete(threadId);
-    else statesByThread.set(threadId, state);
-    yield* requestLiveActivitySync;
-    // Settling or snoozing projects to null; only a new live phase cancels a held completion.
-    if (phase !== null && phase !== "completed") heldCompletions.delete(threadId);
-    const alert = directPushAlertFor({ previousPhase, state, nowMs });
-    if (alert === null || state === null || devices.size === 0) return;
-    if (alert.phase !== "completed") {
-      yield* Effect.forkIn(deliverSafely(state, alert), scope);
-      return;
-    }
-    const hold = {};
-    heldCompletions.set(threadId, hold);
-    yield* Effect.forkIn(
-      Effect.sleep(COMPLETION_HOLD).pipe(
-        Effect.andThen(
-          Effect.suspend(() => {
-            if (heldCompletions.get(threadId) !== hold) return Effect.void;
-            heldCompletions.delete(threadId);
-            return deliverSafely(state, alert);
-          }),
+  const observe: DirectPush["Service"]["observe"] = Effect.fnUntraced(
+    function* (threadId, state, request) {
+      const nowMs = (yield* DateTime.now).epochMilliseconds;
+      const previousPhase = lastPhaseByThread.get(threadId);
+      const phase = state?.phase ?? null;
+      lastPhaseByThread.set(threadId, phase);
+      if (state === null) statesByThread.delete(threadId);
+      else statesByThread.set(threadId, { state, request });
+      yield* requestLiveActivitySync;
+      // Settling or snoozing projects to null; only a new live phase cancels a held completion.
+      if (phase !== null && phase !== "completed") heldCompletions.delete(threadId);
+      const alert = directPushAlertFor({ previousPhase, state, nowMs });
+      if (alert === null || state === null || devices.size === 0) return;
+      if (alert.phase !== "completed") {
+        yield* Effect.forkIn(deliverSafely(state, alert, request), scope);
+        return;
+      }
+      const hold = {};
+      heldCompletions.set(threadId, hold);
+      yield* Effect.forkIn(
+        Effect.sleep(COMPLETION_HOLD).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (heldCompletions.get(threadId) !== hold) return Effect.void;
+              heldCompletions.delete(threadId);
+              return deliverSafely(state, alert, null);
+            }),
+          ),
         ),
-      ),
-      scope,
-    );
-  });
+        scope,
+      );
+    },
+  );
 
   return DirectPush.of({ registerDevice, unregisterDevice, registerLiveActivity, observe });
 });
