@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -37,6 +38,8 @@ import {
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as DirectPush from "../directPush/DirectPush.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
@@ -315,6 +318,15 @@ const makeTestRelay = Effect.fnUntraced(function* (
       getEnvironmentId: Effect.succeed(EnvironmentId.make("relay-environment")),
       getDescriptor: unused(),
     }),
+    Effect.provideService(
+      DirectPush.DirectPush,
+      DirectPush.DirectPush.of({
+        registerDevice: () => Effect.die("unused registerDevice"),
+        unregisterDevice: () => Effect.die("unused unregisterDevice"),
+        registerLiveActivity: () => Effect.die("unused registerLiveActivity"),
+        observe: () => Effect.void,
+      }),
+    ),
     Effect.provideService(ProjectService.ProjectService, {
       create: unused,
       bootstrap: unused,
@@ -329,7 +341,13 @@ const makeTestRelay = Effect.fnUntraced(function* (
       getById: () => Effect.succeedSome(project),
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
-    Effect.provide(NodeCrypto.layer),
+    Effect.provide(
+      Layer.merge(
+        NodeCrypto.layer,
+        // Request reads fail softly; these tests never assert approval details.
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+      ),
+    ),
   );
   return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
 });
