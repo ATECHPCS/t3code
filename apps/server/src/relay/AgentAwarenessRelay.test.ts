@@ -10,6 +10,7 @@ import {
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderInstanceId,
+  ProviderSessionId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -43,6 +44,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as DirectPush from "../directPush/DirectPush.ts";
+import type { DirectPushRequest } from "../directPush/directPushRequests.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
@@ -178,7 +180,9 @@ const makeTestRelay = Effect.fnUntraced(function* (
   const directPushObservations: Array<{
     readonly threadId: ThreadId;
     readonly phase: RelayAgentActivityState["phase"] | null;
+    readonly request: DirectPushRequest | null;
   }> = [];
+  const requestReads: Array<string> = [];
   const values = new Map<string, Uint8Array>(
     options.linked === false
       ? []
@@ -345,13 +349,42 @@ const makeTestRelay = Effect.fnUntraced(function* (
         registerDevice: () => Effect.die("unused registerDevice"),
         unregisterDevice: () => Effect.die("unused unregisterDevice"),
         registerLiveActivity: () => Effect.die("unused registerLiveActivity"),
-        observe: (threadId, state) =>
+        observe: (threadId, state, request) =>
           Effect.sync(() => {
-            directPushObservations.push({ threadId, phase: state?.phase ?? null });
+            directPushObservations.push({ threadId, phase: state?.phase ?? null, request });
           }),
       }),
     ),
-    Effect.provide(NodeCrypto.layer),
+    Effect.provide(
+      Layer.merge(
+        NodeCrypto.layer,
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getRuntimeResponseContext: (threadId, requestId) =>
+            Effect.sync(() => {
+              requestReads.push(`${threadId}/${requestId}`);
+              return {
+                request: {
+                  id: requestId,
+                  nodeId: NodeId.make("node"),
+                  providerTurnId: null,
+                  nativeRequestRef: null,
+                  kind: "command" as const,
+                  status: "pending" as const,
+                  responseCapability: {
+                    type: "live" as const,
+                    providerSessionId: ProviderSessionId.make("session"),
+                  },
+                  createdAt: DateTime.makeUnsafe(NOW),
+                  resolvedAt: null,
+                },
+                node: undefined,
+                item: undefined,
+                session: undefined,
+              };
+            }),
+        }),
+      ),
+    ),
   );
   return {
     relay,
@@ -362,6 +395,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     publications,
     catchUp,
     directPushObservations,
+    requestReads,
   };
 });
 
@@ -687,6 +721,39 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 2);
       assert.equal(publications[1]?.state?.threadTitle, "Renamed thread");
+    }),
+  );
+
+  it.effect("hands direct push the waiting subagent's own request, read once", () =>
+    Effect.gen(function* () {
+      const shells = yield* Ref.make(
+        new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [THREAD_ID, shell({ status: "completed" })],
+          [CHILD_THREAD_ID, waitingChild()],
+        ]),
+      );
+      const { relay, directPushObservations, requestReads } = yield* makeTestRelay({
+        linked: false,
+        readShell: (threadId) =>
+          Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
+      });
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      yield* relay.drain;
+      yield* relay.publishThread(THREAD_ID);
+      const waiting = directPushObservations.filter(
+        (observation) => observation.phase === "waiting_for_approval",
+      );
+      assert.isAtLeast(waiting.length, 2);
+      for (const observation of waiting) {
+        assert.equal(observation.threadId, THREAD_ID);
+        assert.deepStrictEqual(observation.request, {
+          kind: "approval",
+          threadId: CHILD_THREAD_ID,
+          approvalRequestId: RuntimeRequestId.make("child-request"),
+          approvalSummary: "Run a command",
+        });
+      }
+      assert.deepStrictEqual(requestReads, [`${CHILD_THREAD_ID}/child-request`]);
     }),
   );
 

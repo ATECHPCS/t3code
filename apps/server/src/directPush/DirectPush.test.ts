@@ -3,7 +3,12 @@ import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type DirectPushRegisterDeviceInput, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  type DirectPushRegisterDeviceInput,
+  EnvironmentId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -116,19 +121,21 @@ describe("APNs request parts", () => {
     );
   });
 
-  it("builds the relay's notification payload", () => {
+  const alertInput = {
+    environmentId: EnvironmentId.make("env 1"),
+    threadId: ThreadId.make("thread/1"),
+    title: "Fix the build",
+  };
+  const CHILD = ThreadId.make("child");
+
+  it("builds the relay's notification payload with a done category", () => {
     assert.deepStrictEqual(
-      apnsAlertPayload({
-        environmentId: EnvironmentId.make("env 1"),
-        threadId: ThreadId.make("thread/1"),
-        title: "Fix the build",
-        body: "Done: Project",
-        timeSensitive: false,
-      }),
+      apnsAlertPayload({ ...alertInput, body: "Done: Project", phase: "completed", request: null }),
       {
         aps: {
           alert: { title: "Fix the build", body: "Done: Project" },
           sound: "default",
+          category: "T3_DONE",
           "interruption-level": "active",
           "thread-id": "env 1/thread/1",
         },
@@ -136,20 +143,89 @@ describe("APNs request parts", () => {
           environmentId: EnvironmentId.make("env 1"),
           threadId: ThreadId.make("thread/1"),
           deepLink: "/threads/env%201/thread%2F1",
+          kind: "done",
         },
       },
     );
   });
 
-  it("marks approval and input alerts time-sensitive", () => {
+  it("carries the owning thread's approval for an actionable, time-sensitive alert", () => {
+    assert.deepStrictEqual(
+      apnsAlertPayload({
+        ...alertInput,
+        body: "Approval: Project",
+        phase: "waiting_for_approval",
+        request: {
+          kind: "approval",
+          threadId: CHILD,
+          approvalRequestId: RuntimeRequestId.make("req-1"),
+          approvalSummary: "pnpm test",
+        },
+      }),
+      {
+        aps: {
+          alert: { title: "Fix the build", body: "Approval: Project" },
+          sound: "default",
+          category: "T3_APPROVAL",
+          "interruption-level": "time-sensitive",
+          "thread-id": "env 1/thread/1",
+        },
+        body: {
+          environmentId: EnvironmentId.make("env 1"),
+          threadId: CHILD,
+          deepLink: "/threads/env%201/thread%2F1",
+          kind: "approval",
+          approvalRequestId: RuntimeRequestId.make("req-1"),
+          approvalSummary: "pnpm test",
+        },
+      },
+    );
+  });
+
+  it("carries the question and options for an input alert", () => {
     const payload = apnsAlertPayload({
+      ...alertInput,
+      body: "Input: Project",
+      phase: "waiting_for_input",
+      request: {
+        kind: "input",
+        threadId: ThreadId.make("thread/1"),
+        requestId: RuntimeRequestId.make("req-2"),
+        question: "Which database?",
+        options: ["Postgres", "SQLite"],
+      },
+    });
+    assert.equal(payload.aps.category, "T3_INPUT");
+    assert.equal(payload.aps["interruption-level"], "time-sensitive");
+    assert.deepStrictEqual(payload.body, {
       environmentId: EnvironmentId.make("env 1"),
       threadId: ThreadId.make("thread/1"),
-      title: "Fix the build",
-      body: "Approval: Project",
-      timeSensitive: true,
+      deepLink: "/threads/env%201/thread%2F1",
+      kind: "input",
+      requestId: RuntimeRequestId.make("req-2"),
+      question: "Which database?",
+      options: ["Postgres", "SQLite"],
     });
-    assert.equal(payload.aps["interruption-level"], "time-sensitive");
+  });
+
+  it("leaves out a request that does not match the phase", () => {
+    const payload = apnsAlertPayload({
+      ...alertInput,
+      body: "Input: Project",
+      phase: "waiting_for_input",
+      request: {
+        kind: "approval",
+        threadId: CHILD,
+        approvalRequestId: RuntimeRequestId.make("req-1"),
+        approvalSummary: "pnpm test",
+      },
+    });
+    assert.deepStrictEqual(payload.body, {
+      environmentId: EnvironmentId.make("env 1"),
+      threadId: ThreadId.make("thread/1"),
+      deepLink: "/threads/env%201/thread%2F1",
+      kind: "input",
+    });
   });
 
   it("drops only tokens APNs says are dead", () => {
