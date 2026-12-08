@@ -28,6 +28,11 @@ export const DirectPushRegisterDeviceInput = Schema.Struct({
   platform: Schema.Literal("ios"),
   /** Hex APNs device token from getDevicePushTokenAsync. */
   pushToken: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  /**
+   * Hex ActivityKit push-to-start token for the Agent Live Activity (iOS 17.2+), so the server can
+   * start the card when work begins while the app is closed. Absent from older builds.
+   */
+  pushToStartToken: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   bundleId: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
   apsEnvironment: Schema.Literals(["sandbox", "production"]),
   preferences: DirectPushPreferences,

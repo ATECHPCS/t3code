@@ -192,6 +192,7 @@ export interface LiveActivityDelivered {
 }
 
 export type LiveActivityDecision =
+  | { readonly kind: "start"; readonly aggregate: LiveActivityAggregate }
   | { readonly kind: "update"; readonly aggregate: LiveActivityAggregate; readonly urgent: boolean }
   | { readonly kind: "end"; readonly aggregate: LiveActivityAggregate | null };
 
@@ -224,6 +225,30 @@ export function chooseLiveActivityDelivery(input: {
     : null;
 }
 
+const MIN_START_INTERVAL_MS = 10 * 60 * 1_000;
+
+/**
+ * Whether to start a card on a device with no update token. One start per stretch of active
+ * work, at most one per ten minutes: until the app hands over the new card's update token the
+ * server cannot see or end it, so a flapping thread must not stack cards.
+ */
+export function shouldPushToStart(input: {
+  readonly enabled: boolean;
+  readonly aggregate: LiveActivityAggregate | null;
+  /** False after a start, until the device's work has stopped. */
+  readonly armed: boolean;
+  readonly lastStartAtMs: number | null;
+  readonly nowMs: number;
+}): boolean {
+  return (
+    input.enabled &&
+    input.armed &&
+    input.aggregate !== null &&
+    input.aggregate.activeCount > 0 &&
+    (input.lastStartAtMs === null || input.nowMs - input.lastStartAtMs >= MIN_START_INTERVAL_MS)
+  );
+}
+
 /** The `liveactivity` APNs body; content-state matches expo-widgets' `ContentState(name, props)`. */
 export function liveActivityPayload(input: {
   readonly decision: LiveActivityDecision;
@@ -235,6 +260,21 @@ export function liveActivityPayload(input: {
     props: JSON.stringify(aggregate),
   });
   const { decision } = input;
+  if (decision.kind === "start") {
+    return {
+      aps: {
+        timestamp,
+        event: "start",
+        "content-state": contentState(decision.aggregate),
+        "stale-date": timestamp + STALE_AFTER_SECONDS,
+        // expo-widgets' ActivityAttributes struct; its only field, `url`, is optional.
+        "attributes-type": "LiveActivityAttributes",
+        attributes: {},
+        // iOS requires an alert to start a card; no sound, so it lights the screen quietly.
+        alert: { title: "T3 Code", body: "Agent work started" },
+      },
+    };
+  }
   if (decision.kind === "end") {
     return {
       aps: {
@@ -258,4 +298,4 @@ export function liveActivityPayload(input: {
 }
 
 export const liveActivityPriority = (decision: LiveActivityDecision): "5" | "10" =>
-  decision.kind === "end" || decision.urgent ? "10" : "5";
+  decision.kind !== "update" || decision.urgent ? "10" : "5";
