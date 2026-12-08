@@ -5,6 +5,8 @@ included:
   - modules/t3-terminal/ios
   - modules/t3-review-diff/ios
   - modules/t3-voice-transcription/ios
+  - modules/t3-siri/ios
+  - plugins/siri
 
 excluded:
   - ios/Pods

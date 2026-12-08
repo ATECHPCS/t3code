@@ -1,0 +1,45 @@
+import { requireOptionalNativeModule } from "expo";
+
+/** A thread Siri can name, cached natively so it resolves before JS runs. */
+export interface SiriWaitingThread {
+  readonly key: string;
+  readonly title: string;
+  readonly state: "approval" | "input";
+  /** Spoken status, such as "Needs approval · t3code". */
+  readonly detail: string;
+}
+
+export type SiriRequestKind = "summary" | "describeApproval" | "approve" | "deny" | "reply";
+
+export interface SiriNativeEvents {
+  /** An App Intent needs the app; answer with resolveRequest. */
+  readonly onSiriRequest: {
+    readonly id: string;
+    readonly kind: SiriRequestKind;
+    readonly threadKey: string;
+    readonly text: string;
+    readonly requestId: string;
+  };
+}
+
+/** modules/t3-siri: the cache and request bridge behind the App Intents. */
+export interface SiriNativeModule {
+  /** Call once listeners are attached; intents wait for it after a background launch. */
+  markReady(): Promise<void>;
+  setWaitingThreads(threads: ReadonlyArray<SiriWaitingThread>): Promise<void>;
+  /** `result.spoken` is what Siri says; `error` is spoken as a failure. */
+  resolveRequest(
+    id: string,
+    result: Readonly<Record<string, string>> | null,
+    error: string | null,
+  ): Promise<void>;
+  addListener<Name extends keyof SiriNativeEvents>(
+    eventName: Name,
+    listener: (event: SiriNativeEvents[Name]) => void,
+  ): { remove(): void };
+}
+
+/** Null on Android and in iOS builds without the module. */
+export function getSiriModule(): SiriNativeModule | null {
+  return requireOptionalNativeModule<SiriNativeModule>("T3Siri");
+}

@@ -13948,5 +13948,34 @@
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
   "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
+  "178b581ece151e05": "That thread isn't available right now.",
+  "fc900b3180f90632": "That thread isn't reachable right now.",
+  "dc9b98838da7d242": "The server didn't accept it.",
+  "f2748c02b15efd94": "That thread isn't waiting for an approval.",
+  "ac3473463427d475": "That approval can't be answered by voice.",
+  "adf34bbc38513188": "That approval was already answered.",
+  "16c952133b1fd8d6": "Approved.",
+  "c4286d61992caace": "Denied.",
+  "ecd36ebe026027e9": "That question needs the T3 Code app to answer.",
+  "585589489ae6f019": "Answered.",
+  "311e4ea7a44587c3": "Sent.",
+  "8e4277cf7192b12d": "Something went wrong.",
+  "165e45fdc634d43f": "Has a question",
+  "63a6e6f43bf1dfcb": "Nothing is waiting on you.",
+  "7d933416aaf6ca40": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " thread needs you."], "other": [["count"], " threads need you."] }
+    ]
+  ],
+  "28df2c16bd5c6532": "(code omitted)",
+  "1f964f1cab583bcf": "The agent wants to run a command.",
+  "856416c886a41563": "The agent wants to read files.",
+  "c700e1952e372903": "The agent wants to change files.",
+  "981c4b9b70e37755": "The agent wants to use a tool.",
+  "9956a020a20dbf74": "The agent wants a permission.",
+  "cadc00911eeb121a": "The agent wants to continue.",
+  "cca04c0523dda219": ["Approving lets the agent do this: ", ["what"], "."]
 }

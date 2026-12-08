@@ -293,6 +293,8 @@ const config: ExpoConfig = {
         ],
     entitlements: {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
+      // Lets the fork's direct pushes for approvals and questions break through Focus.
+      ...(isForkBuild ? { "com.apple.developer.usernotifications.time-sensitive": true } : {}),
     },
     infoPlist: {
       UISupportedInterfaceOrientations: [
@@ -506,11 +508,13 @@ const config: ExpoConfig = {
     "./plugins/withAndroidTabletOrientation.cjs",
     "./plugins/withAndroidFreshLaunchIntent.cjs",
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
+    ...(isForkBuild ? ["./plugins/withSiri.cjs"] : []),
   ],
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
     directPush: isForkBuild,
+    siri: isForkBuild,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,
     },
