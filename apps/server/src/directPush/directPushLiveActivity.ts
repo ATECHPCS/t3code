@@ -17,6 +17,8 @@ const DISMISS_AFTER_SECONDS = 5 * 60;
 // Without final content the card freezes at its last state; dismiss it promptly.
 const CONTENTLESS_DISMISS_AFTER_SECONDS = 15;
 const MIN_UPDATE_INTERVAL_MS = 15_000;
+/** Repaint an unchanged card well inside its stale date, or iOS marks a steady run "Out of date". */
+export const LIVE_ACTIVITY_KEEPALIVE_MS = 4 * 60 * 1_000;
 const TERMINAL_DISPLAY_TTL_MS = 15 * 60 * 1_000;
 // Threads whose server died never report a terminal state; expire them so the count cannot stick.
 const RUNNING_ROW_TTL_MS = 2 * 60 * 60 * 1_000;
@@ -213,7 +215,11 @@ export function chooseLiveActivityDelivery(input: {
   if (aggregate.activeCount === 0) return delivered ? { kind: "end", aggregate } : null;
   if (delivered === null) return { kind: "update", aggregate, urgent: true };
   const previous = delivered.aggregate;
-  if (JSON.stringify(previous) === JSON.stringify(aggregate)) return null;
+  if (JSON.stringify(previous) === JSON.stringify(aggregate)) {
+    return input.nowMs - delivered.deliveredAtMs >= LIVE_ACTIVITY_KEEPALIVE_MS
+      ? { kind: "update", aggregate, urgent: false }
+      : null;
+  }
   // Count and phase changes may be the last update until the next transition; never throttle them.
   const transition =
     previous.activeCount !== aggregate.activeCount || rowPhases(previous) !== rowPhases(aggregate);
