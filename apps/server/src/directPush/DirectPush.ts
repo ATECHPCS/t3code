@@ -143,6 +143,15 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const filePath = path.join(config.stateDir, "direct-push-devices.json");
   const writeLock = yield* Semaphore.make(1);
+  // Fork diagnostics: the service's own logs are not kept, so push outcomes go to a small file.
+  const journalPath = path.join(config.stateDir, "direct-push.log");
+  const journal = (event: string, fields: Record<string, unknown>) =>
+    Effect.gen(function* () {
+      const info = yield* fs.stat(journalPath).pipe(Effect.option);
+      const tooBig = Option.isSome(info) && Number(info.value.size) > 1_000_000;
+      const line = `${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`;
+      yield* fs.writeFileString(journalPath, line, tooBig ? { mode: 0o600 } : { flag: "a", mode: 0o600 });
+    }).pipe(Effect.ignore);
 
   let devices: ReadonlyMap<string, Device> = new Map();
   if (yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false))) {
@@ -174,6 +183,12 @@ const make = Effect.gen(function* () {
   const registerDevice: DirectPush["Service"]["registerDevice"] = Effect.fn(
     "DirectPush.registerDevice",
   )(function* (input) {
+    yield* journal("register", {
+      deviceId: input.deviceId,
+      pushTokenSuffix: tokenSuffix(input.pushToken),
+      pushToStartTokenSuffix: input.pushToStartToken ? tokenSuffix(input.pushToStartToken) : null,
+      liveActivitiesEnabled: input.preferences.liveActivitiesEnabled ?? null,
+    });
     yield* update((next) => {
       const activityPushToken = next.get(input.deviceId)?.activityPushToken;
       next.set(input.deviceId, activityPushToken ? { ...input, activityPushToken } : input);
@@ -196,6 +211,10 @@ const make = Effect.gen(function* () {
     if (!devices.has(input.deviceId)) {
       return yield* new DirectPushUnknownDeviceError({ deviceId: input.deviceId });
     }
+    yield* journal("register-live-activity", {
+      deviceId: input.deviceId,
+      tokenSuffix: tokenSuffix(input.activityPushToken),
+    });
     const previousToken = devices.get(input.deviceId)?.activityPushToken;
     if (previousToken !== input.activityPushToken) {
       if (previousToken) {
@@ -256,6 +275,16 @@ const make = Effect.gen(function* () {
       catch: (cause) => new DirectPushDeliveryError({ stage: "send", cause }),
     }).pipe(
       Effect.timeout(APNS_REQUEST_TIMEOUT),
+      Effect.tap((response) =>
+        journal("apns", {
+          deviceId: send.device.deviceId,
+          pushType: send.pushType,
+          event: (send.payload as { aps?: { event?: string } }).aps?.event ?? null,
+          tokenSuffix: tokenSuffix(send.token),
+          status: response.status,
+          reason: response.reason ?? null,
+        }),
+      ),
       Effect.flatMap((response) => {
         if (response.status === 200) return Effect.succeed(false);
         if (isDeadDeviceToken(response)) return Effect.succeed(true);
@@ -268,12 +297,16 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.as(false));
       }),
       Effect.catchCause((cause) =>
-        Effect.logWarning("direct push request failed", {
+        journal("apns-failed", {
+          deviceId: send.device.deviceId,
+          pushType: send.pushType,
+          cause: Cause.pretty(cause).slice(0, 500),
+        }).pipe(Effect.andThen(Effect.logWarning("direct push request failed", {
           deviceId: send.device.deviceId,
           pushType: send.pushType,
           tokenSuffix: tokenSuffix(send.token),
           cause: Cause.pretty(cause),
-        }).pipe(Effect.as(false)),
+        })), Effect.as(false)),
       ),
     );
 
