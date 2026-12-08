@@ -37,6 +37,7 @@ import {
   liveActivityPayload,
   liveActivityPriority,
   makeLiveActivityAggregate,
+  shouldPushToStart,
 } from "./directPushLiveActivity.ts";
 
 export class DirectPushStoreError extends Schema.TaggedError<DirectPushStoreError>()(
@@ -123,6 +124,9 @@ const readApnsConfig = Effect.gen(function* () {
 });
 
 const tokenSuffix = (token: string) => token.slice(-6);
+
+const hasLiveActivityTarget = (device: Device) =>
+  device.activityPushToken !== undefined || device.pushToStartToken !== undefined;
 
 interface ApnsSend {
   readonly device: Device;
@@ -369,10 +373,13 @@ const make = Effect.gen(function* () {
   >();
   // In-memory: after a restart the server paints a stored token again before it may end it.
   const deliveredByToken = new Map<string, LiveActivityDelivered>();
+  // Push-to-start, per device. In-memory: a restart may start one more card.
+  const startDisarmed = new Set<string>();
+  const lastStartAtByDevice = new Map<string, number>();
   const endReadySinceByToken = new Map<string, number>();
 
   const syncLiveActivitiesOnce = Effect.fn("DirectPush.syncLiveActivities")(function* () {
-    const targets = [...devices.values()].filter((device) => device.activityPushToken);
+    const targets = [...devices.values()].filter(hasLiveActivityTarget);
     if (targets.length === 0) return;
     const nowMs = (yield* DateTime.now).epochMilliseconds;
     const aggregate = makeLiveActivityAggregate({
@@ -386,10 +393,39 @@ const make = Effect.gen(function* () {
     });
     const sends: Array<ApnsSend & { readonly decision: LiveActivityDecision }> = [];
     let holdMs: number | null = null;
+    // Work stopped: the next stretch of work may start a card again.
+    if (aggregate === null || aggregate.activeCount === 0) startDisarmed.clear();
     for (const device of targets) {
-      const token = device.activityPushToken!;
+      const enabled = device.preferences.liveActivitiesEnabled !== false;
+      if (!device.activityPushToken) {
+        const startToken = device.pushToStartToken;
+        if (
+          startToken === undefined ||
+          aggregate === null ||
+          !shouldPushToStart({
+            enabled,
+            aggregate,
+            armed: !startDisarmed.has(device.deviceId),
+            lastStartAtMs: lastStartAtByDevice.get(device.deviceId) ?? null,
+            nowMs,
+          })
+        ) {
+          continue;
+        }
+        const decision = { kind: "start" as const, aggregate };
+        sends.push({
+          device,
+          token: startToken,
+          pushType: "liveactivity",
+          priority: liveActivityPriority(decision),
+          payload: liveActivityPayload({ decision, nowSeconds: Math.floor(nowMs / 1_000) }),
+          decision,
+        });
+        continue;
+      }
+      const token = device.activityPushToken;
       const decision = chooseLiveActivityDelivery({
-        enabled: device.preferences.liveActivitiesEnabled !== false,
+        enabled,
         aggregate,
         delivered: deliveredByToken.get(token) ?? null,
         nowMs,
@@ -427,7 +463,18 @@ const make = Effect.gen(function* () {
     if (apns === null) return;
     const dead = new Set(yield* sendBatch(apns, sends));
     const finished: Array<string> = [];
+    const deadStartTokens: Array<string> = [];
     for (const send of sends) {
+      if (send.decision.kind === "start") {
+        if (dead.has(send)) {
+          deadStartTokens.push(send.token);
+        } else {
+          // Sent or failed alike: don't retry a start for this stretch of work.
+          startDisarmed.add(send.device.deviceId);
+          lastStartAtByDevice.set(send.device.deviceId, nowMs);
+        }
+        continue;
+      }
       if (dead.has(send) || send.decision.kind === "end") {
         finished.push(send.token);
         deliveredByToken.delete(send.token);
@@ -439,11 +486,15 @@ const make = Effect.gen(function* () {
         });
       }
     }
-    if (finished.length === 0) return;
+    if (finished.length === 0 && deadStartTokens.length === 0) return;
     yield* update((next) => {
       for (const device of next.values()) {
         if (device.activityPushToken && finished.includes(device.activityPushToken)) {
           const { activityPushToken: _ended, ...rest } = device;
+          next.set(device.deviceId, rest);
+        }
+        if (device.pushToStartToken && deadStartTokens.includes(device.pushToStartToken)) {
+          const { pushToStartToken: _dead, ...rest } = next.get(device.deviceId)!;
           next.set(device.deviceId, rest);
         }
       }
@@ -473,7 +524,7 @@ const make = Effect.gen(function* () {
     );
   });
   const requestLiveActivitySync: Effect.Effect<void> = Effect.suspend(() => {
-    if (![...devices.values()].some((device) => device.activityPushToken)) return Effect.void;
+    if (![...devices.values()].some(hasLiveActivityTarget)) return Effect.void;
     if (syncRunning) {
       syncPending = true;
       return Effect.void;
