@@ -4,6 +4,7 @@ import { msg } from "gt-react-native";
 import { Platform } from "react-native";
 
 import { m } from "../../i18n/messages";
+import { syncDirectPushRegistration } from "../agent-awareness/directPush";
 import { getSiriModule, type SiriNativeEvents, type SiriNativeModule } from "../../native/siri";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects } from "../../state/projects";
@@ -55,6 +56,10 @@ function publish(native: SiriNativeModule) {
 export async function answerNativeRequest(
   request: SiriNativeEvents["onSiriRequest"],
 ): Promise<Readonly<Record<string, string>>> {
+  if (request.kind === "syncLiveActivity") {
+    await syncDirectPushRegistration();
+    return {};
+  }
   if (request.kind === "summary") {
     // A background launch shows cached rows first; give the connections a moment.
     await waitFor(answerableShellsAtom, (shells) => shells.length > 0, 3_000);

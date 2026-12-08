@@ -39,6 +39,8 @@ const SCENE_DELEGATE_ADOPTION = `${SCENE_DELEGATE_MARKER}  override func scene(
 function withSpokenAppName(config, spokenName) {
   return withInfoPlist(config, (mod) => {
     mod.modResults.INAlternativeAppNames = [{ INAlternativeAppName: spokenName }];
+    // Read by modules/t3-siri (T3QuickActions.swift): answers from notifications and the card.
+    mod.modResults.T3QuickAnswersEnabled = true;
     return mod;
   });
 }

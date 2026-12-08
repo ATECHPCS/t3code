@@ -8,7 +8,7 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { loadOrCreateAgentAwarenessDeviceId, loadPreferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { workspaceConnections } from "../../state/workspace";
-import { getAgentLiveActivities } from "./agentLiveActivity";
+import { addAgentPushToStartTokenListener, getAgentLiveActivities } from "./agentLiveActivity";
 import { resolveApsEnvironment } from "./registrationPayload";
 
 // Fork-only: this build's bundle ID is outside the hosted relay's APNs team, so each
@@ -30,6 +30,9 @@ export function isDirectPushBuild(): boolean {
 const sentRegistrationByEnvironment = new Map<EnvironmentId, string>();
 const sentActivityTokenByEnvironment = new Map<EnvironmentId, string>();
 let lastPushToken: string | null = null;
+let lastPushToStartToken: string | null = null;
+/** Cards whose update-token changes already trigger a sync; a token rotates without notice. */
+const observedActivityIds = new Set<string>();
 let syncing: Promise<void> | null = null;
 let syncAgain = false;
 
@@ -51,9 +54,16 @@ async function readPushToken(observed?: string): Promise<string | null> {
 }
 
 // The app keeps at most one Agent card; its update token goes to every connected server.
+// A card the server started by push-to-start shows up here too, once the app runs.
 async function readActivityPushToken(): Promise<string | null> {
   try {
     const [activity] = getAgentLiveActivities();
+    if (activity && !observedActivityIds.has(activity.getId())) {
+      observedActivityIds.add(activity.getId());
+      activity.addPushTokenListener((event) => {
+        if (event.pushToken) void syncDirectPushRegistration();
+      });
+    }
     return (await activity?.getPushToken()) ?? null;
   } catch (error) {
     console.warn("[direct-push] live activity token lookup failed", error);
@@ -82,6 +92,9 @@ async function syncOnce(observedPushToken?: string): Promise<void> {
     label: Constants.deviceName ?? "iPhone",
     platform: "ios" as const,
     pushToken,
+    ...(liveActivitiesEnabled && lastPushToStartToken
+      ? { pushToStartToken: lastPushToStartToken }
+      : {}),
     bundleId,
     apsEnvironment: resolveApsEnvironment(Constants.expoConfig?.extra?.appVariant),
     preferences: {
@@ -163,6 +176,11 @@ export function installDirectPushRegistration(): () => void {
       void syncDirectPushRegistration(token.data.trim());
     }
   });
+  const pushToStartSubscription = addAgentPushToStartTokenListener((token) => {
+    if (token === lastPushToStartToken) return;
+    lastPushToStartToken = token;
+    void syncDirectPushRegistration();
+  });
   const appStateSubscription = AppState.addEventListener("change", (state) => {
     if (state !== "active") return;
     // A server restart forgets nothing (devices are stored), but a reinstall rotates the token.
@@ -173,6 +191,7 @@ export function installDirectPushRegistration(): () => void {
   return () => {
     unsubscribeEnvironments();
     tokenSubscription.remove();
+    pushToStartSubscription.remove();
     appStateSubscription.remove();
   };
 }

@@ -1,3 +1,4 @@
+import ActivityKit
 import ExpoModulesCore
 import ExpoNotifications
 import UIKit
@@ -48,6 +49,50 @@ enum T3QuickActions {
     content.userInfo = ["body": ["environmentId": environmentId, "threadId": threadId]]
     let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
     try? await UNUserNotificationCenter.current().add(request)
+  }
+}
+
+/// Mirrors expo-widgets' `LiveActivityAttributes` (internal to ExpoWidgets). ActivityKit matches
+/// attributes by type name, as it does between an app and its widget extension, so this sees the
+/// Agent card, including one the server started by push-to-start.
+struct LiveActivityAttributes: ActivityAttributes {
+  var url: String?
+
+  struct ContentState: Codable, Hashable {
+    var name: String
+    var props: String?
+  }
+}
+
+/// A card started by push-to-start is unknown to JS, and the app may not even be running; iOS
+/// wakes it in the background with the new card's update token. That token must reach the
+/// servers, or they can never update or end the card.
+enum T3LiveActivityTokens {
+  @MainActor private static var observed: Set<String> = []
+
+  static func observe() {
+    guard #available(iOS 17.2, *) else { return }
+    Task {
+      for await activity in Activity<LiveActivityAttributes>.activityUpdates {
+        let id = activity.id
+        let isNew = await MainActor.run { observed.insert(id).inserted }
+        guard isNew else { continue }
+        Task {
+          for await _ in activity.pushTokenUpdates {
+            await MainActor.run { register() }
+          }
+        }
+      }
+    }
+  }
+
+  /// JS reads the card's token itself (directPush.ts) and sends it to every connected server.
+  @MainActor private static func register() {
+    let backgroundTask = BackgroundTask()
+    Task { @MainActor in
+      defer { backgroundTask.end() }
+      _ = try? await T3SiriBridge.shared.request("syncLiveActivity")
+    }
   }
 }
 
@@ -112,7 +157,12 @@ public final class T3QuickActionsAppDelegateSubscriber: ExpoAppDelegateSubscribe
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+    // Set by plugins/withSiri.cjs, so upstream builds, which link this pod too, stay untouched.
+    guard Bundle.main.object(forInfoDictionaryKey: "T3QuickAnswersEnabled") as? Bool == true else {
+      return true
+    }
     NotificationCenterManager.shared.addDelegate(T3NotificationActionDelegate.shared)
+    T3LiveActivityTokens.observe()
     liveActivityObserver = NotificationCenter.default.addObserver(
       forName: T3QuickActions.liveActivityInteraction,
       object: nil,

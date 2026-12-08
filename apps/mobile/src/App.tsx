@@ -40,6 +40,7 @@ import {
 } from "./features/agent-awareness/notificationNavigation";
 import { installDirectPushRegistration } from "./features/agent-awareness/directPush";
 import { installForkAgentActivityWidget } from "./features/agent-awareness/forkAgentActivityWidget";
+import { installForkLiveActivityPriming } from "./features/agent-awareness/forkLiveActivity";
 import { installSiri } from "./features/siri/installSiri";
 import {
   installAppShortcuts,
@@ -254,6 +255,7 @@ const appServiceDisposers = [
   installAgentNotificationNavigation(linkToAppPath),
   installDirectPushRegistration(),
   installForkAgentActivityWidget(),
+  installForkLiveActivityPriming(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),

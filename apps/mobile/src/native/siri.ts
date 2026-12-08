@@ -9,7 +9,14 @@ export interface SiriWaitingThread {
   readonly detail: string;
 }
 
-export type SiriRequestKind = "summary" | "describeApproval" | "approve" | "deny" | "reply";
+export type SiriRequestKind =
+  | "summary"
+  | "describeApproval"
+  | "approve"
+  | "deny"
+  | "reply"
+  /** A card the server started by push-to-start has an update token to register. */
+  | "syncLiveActivity";
 
 export interface SiriNativeEvents {
   /** An App Intent, notification action or Live Activity button needs the app. */
