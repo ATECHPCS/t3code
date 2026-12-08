@@ -54,6 +54,7 @@ import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { Project } from "../types";
+import { threadFamilies } from "../state/threads";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
@@ -455,6 +456,115 @@ describe("sidebar thread click", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
     );
+  });
+});
+
+describe("sidebar child threads", () => {
+  async function renderWithChild(
+    openThread: "thread-1" | "thread-child",
+    childOverrides: Partial<EnvironmentThreadShell> = {},
+  ) {
+    window.localStorage.removeItem("t3code:sidebar:child-threads-expanded");
+    const activeProject = project("active");
+    const parent = threadShell(activeProject.id, 0);
+    const child = {
+      ...threadShell(activeProject.id, 2),
+      title: "Child thread",
+      id: ThreadId.make("thread-child"),
+      lineage: {
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent" as const,
+        rootThreadId: parent.id,
+      },
+      ...childOverrides,
+    };
+    const threads = [parent, threadShell(activeProject.id, 1), child];
+    const routeThreadRef: ScopedThreadRef = {
+      environmentId: activeProject.environmentId,
+      threadId: ThreadId.make(openThread),
+    };
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    return render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: `/local/${openThread}` },
+    );
+  }
+
+  it("folds a parent's children under a count until expanded, and opens a child on click", async () => {
+    await using screen = await renderWithChild("thread-1");
+    const toggle = screen.getByRole("button", { name: "1 child thread" });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Child thread").elements()).toHaveLength(0);
+
+    await userEvent.click(toggle);
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    await userEvent.click(screen.getByText("Child thread").first());
+
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-child" }) }),
+    );
+  });
+
+  it("gives a child row's width to its title, leaving the status as an icon", async () => {
+    await using screen = await renderWithChild("thread-child", { hasPendingApprovals: true });
+    await expect.element(screen.getByText("Child thread")).toBeVisible();
+    const row = document.querySelector<HTMLElement>(
+      `[data-sidebar-row="${scopedThreadKey(
+        scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread-child")),
+      )}"]`,
+    )!;
+    expect(row.querySelector("[data-status-icon] svg")).not.toBeNull();
+    expect(row.textContent?.trim()).toBe("Child thread");
+    expect(row.getAttribute("aria-label")).toContain("Approval");
+  });
+
+  it("reads the family of each listed row, whose idle children the shell leaves out", async () => {
+    using mount = vi.spyOn(threadFamilies, "mount");
+    await using screen = await renderWithChild("thread-1");
+    await expect.element(screen.getByText("Thread 0")).toBeVisible();
+    const mounted = mount.mock.calls.map(([, environmentId, threadId]) => [
+      environmentId,
+      threadId,
+    ]);
+    expect(mounted).toContainEqual([EnvironmentId.make("local"), ThreadId.make("thread-0")]);
+    expect(mounted).toContainEqual([EnvironmentId.make("local"), ThreadId.make("thread-1")]);
+  });
+
+  it("expands the parent of an open child and marks the child's row instead", async () => {
+    await using screen = await renderWithChild("thread-child");
+    const toggle = screen.getByRole("button", { name: "1 child thread" });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    const current = () =>
+      [...document.querySelectorAll('[data-sidebar-row][aria-current="page"]')].map((row) =>
+        row.getAttribute("data-sidebar-row"),
+      );
+    expect(current()).toEqual([
+      scopedThreadKey(scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread-child"))),
+    ]);
+
+    // Folding it while the child stays open leaves the parent standing in for it.
+    await userEvent.click(toggle);
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(current()).toEqual([
+      scopedThreadKey(scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread-0"))),
+    ]);
   });
 });
 

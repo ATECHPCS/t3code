@@ -25,6 +25,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
 import {
+  isListedThreadLineage,
   type ContextMenuItem,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
@@ -930,6 +931,89 @@ export function groupSidebarThreadsByProject<
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+}
+
+const NO_CHILD_THREADS: ReadonlyMap<string, never[]> = new Map();
+
+/**
+ * Unarchived threads the list shows under a parent (subagents, workflow steps and delegated
+ * tasks), keyed by their nearest listed ancestor in creation order. Deeper descendants list
+ * flat under that same row. Side chats stay in their parent's side pane, and a broken chain
+ * (missing or archived parent, cycle) lists nowhere, as before.
+ */
+export function groupSidebarChildThreads<
+  T extends Pick<
+    SidebarThreadSummary,
+    "environmentId" | "id" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt"
+  >,
+>(threads: readonly T[], delegatedUnderParent: ReadonlySet<string>): ReadonlyMap<string, T[]> {
+  const keyOf = (thread: T) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const underParent = (thread: T) =>
+    isShownUnderParent(
+      scopeThreadRef(thread.environmentId, thread.id),
+      thread.lineage,
+      delegatedUnderParent,
+    );
+  const parentKeyOf = (thread: T) => {
+    if (!isListedThreadLineage(thread.lineage)) {
+      return thread.lineage.parentThreadId === null
+        ? null
+        : scopedThreadKey(scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId));
+    }
+    return thread.delegatedFrom == null
+      ? null
+      : scopedThreadKey(
+          scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId),
+        );
+  };
+  let byKey: Map<string, T> | undefined;
+  const groups = new Map<string, T[]>();
+  for (const child of threads) {
+    if (child.archivedAt !== null || child.lineage.sideChat === true || !underParent(child)) {
+      continue;
+    }
+    byKey ??= new Map(threads.map((thread) => [keyOf(thread), thread] as const));
+    const visited = new Set<string>();
+    let current = child;
+    let rootKey: string | null = null;
+    while (rootKey === null) {
+      const parentKey = parentKeyOf(current);
+      const parent = parentKey === null ? undefined : byKey.get(parentKey);
+      if (parentKey === null || parent === undefined || parent.archivedAt !== null) break;
+      if (visited.has(parentKey)) break;
+      visited.add(parentKey);
+      if (underParent(parent)) current = parent;
+      else rootKey = parentKey;
+    }
+    if (rootKey === null) continue;
+    const group = groups.get(rootKey);
+    if (group) group.push(child);
+    else groups.set(rootKey, [child]);
+  }
+  if (groups.size === 0) return NO_CHILD_THREADS;
+  for (const group of groups.values()) {
+    group.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  }
+  return groups;
+}
+
+/**
+ * Child rows stay folded unless the user opened them, or the open thread is one of them and
+ * the user has not folded them again while it stays open (`dismissedRouteKey`).
+ */
+export function resolveSidebarChildThreadsExpanded(input: {
+  readonly parentKey: string;
+  readonly childKeys: readonly string[];
+  readonly expandedParentKeys: readonly string[];
+  readonly routeThreadKey: string | null;
+  readonly dismissedRouteKey: string | null;
+}): boolean {
+  return (
+    input.expandedParentKeys.includes(input.parentKey) ||
+    (input.routeThreadKey !== null &&
+      input.routeThreadKey !== input.dismissedRouteKey &&
+      input.childKeys.includes(input.routeThreadKey))
+  );
 }
 
 export type SidebarV2TopStatusKind =
