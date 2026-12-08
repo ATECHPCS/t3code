@@ -20,6 +20,7 @@ import {
   spokenApproval,
   spokenApprovalConfirmation,
   spokenQuestion,
+  spokenThreadSummary,
   spokenUserInputAnswers,
   type CarPlayProject,
   type CarPlayThread,
@@ -33,6 +34,12 @@ const button = (id: string, title: string, systemImage: string): CarPlayPromptBu
 
 /** Read when shown, so a language switch reaches the next screen. */
 const BUTTON = {
+  get threads() {
+    return button("threads", m(msg("Threads")), "list.bullet");
+  },
+  get next() {
+    return button("next", m(msg({ context: "go to the next thread" })`Next`), "forward.fill");
+  },
   get approve() {
     return button("approve", m(msg({ context: "verb, approves a request" })`Approve`), "checkmark");
   },
@@ -64,6 +71,8 @@ export const NEW_THREAD_KEY = "new-thread";
 
 const ANSWER_LISTEN = { endSilenceMs: 1200, startTimeoutMs: 7000, maxDurationMs: 10_000 };
 const DICTATION_LISTEN = { endSilenceMs: 2000, startTimeoutMs: 8000, maxDurationMs: 90_000 };
+/** A thread screen nobody answers goes back home; the voice root has no back button. */
+const THREAD_IDLE_MS = 60_000;
 
 /** An approval is answered on the thread that asked, which may be a child of the listed one. */
 export interface CarPlayApproval {
@@ -80,9 +89,7 @@ export interface CarPlayThreadDetail {
 
 type CarPlayNative = Pick<
   CarPlayNativeModule,
-  | "setRootList"
   | "showPrompt"
-  | "closeVoice"
   | "speak"
   | "stopSpeaking"
   | "listen"
@@ -121,14 +128,13 @@ const message = (error: unknown) =>
   error instanceof Error && error.message ? error.message : m(msg("Something went wrong."));
 
 /**
- * One CarPlay connection. The root list shows the threads waiting on the
- * driver and a New thread row. Tapping a row opens the voice screen, which
- * reads the request aloud and takes the answer from its buttons or by voice.
+ * One CarPlay connection, voice first. Home speaks how many threads need the
+ * driver and offers Threads (a list with New thread on top) and Next (the
+ * newest waiting thread). A thread reads its request aloud and takes the
+ * answer from the screen's buttons or by voice, then returns home.
  */
 export class CarPlaySession {
-  private unwatch: (() => void) | null = null;
-  private shownList = "";
-  private flow: AbortController | null = null;
+  private abort: AbortController | null = null;
   private listeningFinishIds: ReadonlySet<string> | null = null;
   private buttonWaiter: ((buttonId: string | null) => void) | null = null;
   private pendingButton: string | null = null;
@@ -140,30 +146,25 @@ export class CarPlaySession {
 
   constructor(private readonly deps: CarPlaySessionDependencies) {}
 
-  start(): void {
-    if (this.unwatch) return;
-    this.shownList = "";
-    this.publishList();
-    this.unwatch = this.deps.watchThreads(() => this.publishList());
+  /** Runs until stop(); the screen launches into voice, as the category asks. */
+  async start(): Promise<void> {
+    if (this.abort) return;
+    const abort = new AbortController();
+    this.abort = abort;
+    try {
+      await this.loop(abort.signal);
+    } finally {
+      if (this.abort === abort) this.abort = null;
+      await this.release();
+    }
   }
 
   stop(): void {
-    this.unwatch?.();
-    this.unwatch = null;
-    this.cancelFlow();
-  }
-
-  /** A root list row was tapped. */
-  select(key: string): Promise<void> {
-    if (key === NEW_THREAD_KEY) return this.runFlow((signal) => this.newThread(signal));
-    const thread = this.deps.threads().find((candidate) => candidate.key === key);
-    if (!thread) return Promise.resolve();
-    return this.runFlow((signal) => this.openThread(thread, signal));
-  }
-
-  /** The driver went back from the voice screen. */
-  voiceClosed(): void {
-    this.cancelFlow();
+    this.abort?.abort();
+    this.abort = null;
+    this.buttonWaiter?.(null);
+    if (this.listeningFinishIds !== null) void this.deps.native.stopListening("", false);
+    if (this.speaking) void this.deps.native.stopSpeaking();
   }
 
   handleButton(buttonId: string): void {
@@ -178,52 +179,55 @@ export class CarPlaySession {
     }
   }
 
-  private publishList() {
-    const threads = this.deps.threads();
-    const sections = [
-      {
-        header: null,
-        items: [{ key: NEW_THREAD_KEY, title: m(msg("New thread")), detail: null }],
-      },
-      {
-        header: m(msg("Waiting on you")),
-        items: threads.map((thread) => ({
-          key: thread.key,
-          title: thread.title,
-          detail: carPlayThreadDetail(thread),
-        })),
-      },
-    ];
-    const serialized = JSON.stringify(sections);
-    if (serialized === this.shownList) return;
-    this.shownList = serialized;
-    void this.deps.native.setRootList(m(msg("Nothing is waiting on you")), sections);
-  }
-
-  private cancelFlow() {
-    this.flow?.abort();
-    this.flow = null;
-    this.buttonWaiter?.(null);
-    this.pendingButton = null;
-    if (this.listeningFinishIds !== null) void this.deps.native.stopListening("", false);
-    if (this.speaking) void this.deps.native.stopSpeaking();
-  }
-
-  private async runFlow(run: (signal: AbortSignal) => Promise<void>) {
-    this.cancelFlow();
-    const flow = new AbortController();
-    this.flow = flow;
-    try {
-      await run(flow.signal);
-    } catch (error) {
-      if (!flow.signal.aborted) await this.deps.native.speak(message(error)).catch(() => {});
-    } finally {
-      if (this.flow === flow) {
-        this.flow = null;
-        void this.deps.native.closeVoice();
+  private async loop(signal: AbortSignal) {
+    while (!signal.aborted) {
+      try {
+        await this.home(signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        await this.deps.native.speak(message(error)).catch(() => {});
       }
-      await this.release();
     }
+  }
+
+  private async home(signal: AbortSignal) {
+    const showHome = () => {
+      const threads = this.deps.threads();
+      const summary = spokenThreadSummary(threads);
+      this.prompt(summary, threads.length > 0 ? [BUTTON.threads, BUTTON.next] : [BUTTON.threads]);
+      return summary;
+    };
+    await this.say(showHome(), signal);
+    await this.release();
+    // While home waits for a tap, its summary follows the threads without speaking.
+    const unwatch = this.deps.watchThreads(() => {
+      if (this.buttonWaiter) showHome();
+    });
+    let tapped: string | null;
+    try {
+      tapped = this.takePendingButton() ?? (await this.waitForButton(signal));
+    } finally {
+      unwatch();
+    }
+    const threads = this.deps.threads();
+    if (tapped === BUTTON.next.id) {
+      const next = threads[0];
+      if (next) await this.openThread(next, signal);
+      return;
+    }
+    if (tapped !== BUTTON.threads.id) return;
+    const key = await this.deps.native.choose(m(msg("Threads")), [
+      { key: NEW_THREAD_KEY, title: m(msg("New thread")), detail: null },
+      ...threads.map((thread) => ({
+        key: thread.key,
+        title: thread.title,
+        detail: carPlayThreadDetail(thread),
+      })),
+    ]);
+    if (signal.aborted) throw cancelled();
+    if (key === NEW_THREAD_KEY) return this.newThread(signal);
+    const thread = threads.find((candidate) => candidate.key === key);
+    if (thread) await this.openThread(thread, signal);
   }
 
   private async openThread(thread: CarPlayThread, signal: AbortSignal) {
@@ -376,7 +380,7 @@ export class CarPlaySession {
     signal: AbortSignal,
   ): Promise<{ readonly text: string; readonly dictated: boolean } | null> {
     await this.release();
-    const tapped = this.takePendingButton() ?? (await this.waitForButton(signal));
+    const tapped = this.takePendingButton() ?? (await this.waitForButton(signal, THREAD_IDLE_MS));
     if (tapped === BUTTON.quick.id) {
       const choices = [...options, ...this.deps.quickReplies()];
       const key = await this.deps.native.choose(
@@ -503,12 +507,16 @@ export class CarPlaySession {
     return this.deps.native.endConversation().catch(() => {});
   }
 
-  private waitForButton(signal: AbortSignal) {
-    return new Promise<string>((resolve, reject) => {
+  /** Resolves null when `timeoutMs` passes without a tap. */
+  private waitForButton(signal: AbortSignal, timeoutMs?: number) {
+    return new Promise<string | null>((resolve, reject) => {
+      const timeout =
+        timeoutMs === undefined ? undefined : setTimeout(() => this.buttonWaiter?.(""), timeoutMs);
       this.buttonWaiter = (buttonId) => {
         this.buttonWaiter = null;
+        clearTimeout(timeout);
         if (buttonId === null || signal.aborted) reject(cancelled());
-        else resolve(buttonId);
+        else resolve(buttonId || null);
       };
     });
   }

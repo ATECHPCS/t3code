@@ -13980,8 +13980,6 @@
   "dbed950a2698a248": "One reply per line. CarPlay offers them when you reply to a thread.",
   "f6409bc4e470779f": "Confirm",
   "d6162ef2ba629f3b": "Quick reply",
-  "26ea1bc60a71e117": "Waiting on you",
-  "3f3d43d4d8f7c4c6": "Nothing is waiting on you",
   "f76544524c67855c": "This request can't be answered from CarPlay.",
   "c915b24662242935": "Not approved. The approval is still waiting.",
   "467cb460119b5561": "That doesn't answer the question.",
@@ -14011,5 +14009,14 @@
   "68487fbc8b88e76e": "That project isn't available right now.",
   "ad4799ce7d6f2213": ["This connection can't start threads in ", ["project"], "."],
   "511b07861ee7386d": [["project"], " has no model available."],
-  "d98b1a9a550345d8": ["No branch to start from in ", ["project"], "."]
+  "d98b1a9a550345d8": ["No branch to start from in ", ["project"], "."],
+  "0e79ff38586718b7": "Next",
+  "63a6e6f43bf1dfcb": "Nothing is waiting on you.",
+  "7d933416aaf6ca40": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " thread needs you."], "other": [["count"], " threads need you."] }
+    ]
+  ]
 }

@@ -102,6 +102,20 @@ export function carPlayThreadDetail(thread: CarPlayThread): string {
   return thread.project ? `${state} · ${thread.project}` : state;
 }
 
+/** Home's title and first words. */
+export function spokenThreadSummary(threads: ReadonlyArray<CarPlayThread>): string {
+  if (threads.length === 0) return m(msg("Nothing is waiting on you."));
+  return m(
+    msg`${plural(
+      { count: threads.length },
+      {
+        one: part`${{ count: threads.length }} thread needs you.`,
+        other: part`${{ count: threads.length }} threads need you.`,
+      },
+    )}`,
+  );
+}
+
 export interface CarPlayProject {
   readonly key: string;
   readonly environmentId: EnvironmentId;

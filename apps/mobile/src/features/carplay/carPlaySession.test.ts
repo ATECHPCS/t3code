@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
 import { EnvironmentId, ProjectId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 
-import type { CarPlayListenOutcome, CarPlayListSection } from "../../native/carPlay";
+import type { CarPlayListChoice, CarPlayListenOutcome } from "../../native/carPlay";
 import {
   CarPlaySession,
   NEW_THREAD_KEY,
@@ -44,37 +44,43 @@ const approvalDetail: CarPlayThreadDetail = {
 };
 
 /**
- * A fake car: `heard` answers each listen in turn, `taps` maps a spoken
- * sentence to the button tapped while it is read, `choose` picks list rows.
+ * A fake car. Home's first summary is answered by tapping `home`, and its
+ * second ends the session. `heard` answers each listen in turn, `taps` maps a
+ * spoken sentence to the button tapped while it is read, `choose` picks rows.
  */
 function car(input: {
+  readonly home: string;
   readonly detail?: CarPlayThreadDetail;
   readonly heard?: ReadonlyArray<CarPlayListenOutcome>;
   readonly taps?: Readonly<Record<string, string>>;
-  readonly choose?: (title: string) => string | null;
+  readonly choose?: (title: string, choices: ReadonlyArray<CarPlayListChoice>) => string | null;
 }) {
   const spoken: string[] = [];
   const calls: string[] = [];
-  const lists: Array<ReadonlyArray<CarPlayListSection>> = [];
+  const lists: Array<ReadonlyArray<CarPlayListChoice>> = [];
   const listens = [...(input.heard ?? [])];
+  let homes = 0;
   const deps: CarPlaySessionDependencies = {
     native: {
-      setRootList: async (_, sections) => {
-        lists.push(sections);
-      },
       showPrompt: async () => {},
-      closeVoice: async () => {
-        calls.push("close");
-      },
       speak: async (text) => {
         spoken.push(text);
+        if (text === "1 thread needs you.") {
+          homes += 1;
+          if (homes === 1) session.handleButton(input.home);
+          else session.stop();
+          return;
+        }
         const tap = Object.entries(input.taps ?? {}).find(([prefix]) => text.startsWith(prefix));
         if (tap) session.handleButton(tap[1]);
       },
       stopSpeaking: async () => {},
       listen: async () => listens.shift() ?? { type: "no-speech" },
       stopListening: async () => {},
-      choose: async (title) => input.choose?.(title) ?? null,
+      choose: async (title, choices) => {
+        lists.push(choices);
+        return input.choose?.(title, choices) ?? null;
+      },
       endConversation: async () => {},
     },
     threads: () => [thread],
@@ -101,65 +107,72 @@ function car(input: {
 }
 
 describe("CarPlaySession", () => {
-  it("lists New thread and the waiting threads", () => {
-    const { session, lists } = car({});
-    session.start();
+  it("opens into voice, and Threads lists New thread and the waiting threads", async () => {
+    const { session, spoken, lists } = car({ home: "threads" });
+    await session.start();
+    expect(spoken).toEqual(["1 thread needs you.", "1 thread needs you."]);
     expect(lists).toEqual([
       [
-        { header: null, items: [{ key: NEW_THREAD_KEY, title: "New thread", detail: null }] },
-        {
-          header: "Waiting on you",
-          items: [{ key: thread.key, title: "Fix login", detail: "Needs approval · t3code" }],
-        },
+        { key: NEW_THREAD_KEY, title: "New thread", detail: null },
+        { key: thread.key, title: "Fix login", detail: "Needs approval · t3code" },
       ],
     ]);
   });
 
   it("approves only after reading back what will run and a second approve", async () => {
     const { session, spoken, calls } = car({
+      home: "next",
       heard: [
         { type: "speech", transcript: "approve" },
         { type: "speech", transcript: "approve" },
       ],
     });
-    await session.select(thread.key);
-    expect(calls).toEqual(["approval:accept", "close"]);
+    await session.start();
+    expect(calls).toEqual(["approval:accept"]);
     expect(spoken).toEqual([
+      "1 thread needs you.",
       "Fix login. The agent wants to run a command. pnpm test Approve or deny?",
       "Approving lets the agent do this: pnpm test. Say approve again, or tap Confirm.",
       "Approved.",
+      "1 thread needs you.",
     ]);
   });
 
   it("leaves the approval waiting when the second answer isn't a confirm", async () => {
     const { session, calls } = car({
+      home: "next",
       heard: [
         { type: "button", buttonId: "approve" },
         { type: "button", buttonId: "cancel" },
       ],
     });
-    await session.select(thread.key);
-    expect(calls).toEqual(["close"]);
+    await session.start();
+    expect(calls).toEqual([]);
   });
 
   it("denies with one answer", async () => {
-    const { session, calls } = car({ heard: [{ type: "speech", transcript: "deny" }] });
-    await session.select(thread.key);
-    expect(calls).toEqual(["approval:decline", "close"]);
+    const { session, calls } = car({
+      home: "next",
+      heard: [{ type: "speech", transcript: "deny" }],
+    });
+    await session.start();
+    expect(calls).toEqual(["approval:decline"]);
   });
 
   it("sends a quick reply picked from the list", async () => {
     const { session, calls } = car({
+      home: "next",
       detail: { approval: null, userInput: null, latestMessage: "**Done.** Tests pass." },
       taps: { "Fix login. Done. Tests pass.": "quick" },
       choose: () => "1",
     });
-    await session.select(thread.key);
-    expect(calls).toEqual(["send:stop", "close"]);
+    await session.start();
+    expect(calls).toEqual(["send:stop"]);
   });
 
   it("sends a dictated reply after it is read back and confirmed", async () => {
     const { session, spoken, calls } = car({
+      home: "next",
       detail: { approval: null, userInput: null, latestMessage: "Done." },
       taps: { "Fix login. Done.": "reply" },
       heard: [
@@ -167,28 +180,33 @@ describe("CarPlaySession", () => {
         { type: "speech", transcript: "yes" },
       ],
     });
-    await session.select(thread.key);
+    await session.start();
     expect(spoken).toContain("You said: Now open a PR. Send it?");
-    expect(calls).toEqual(["send:Now open a PR", "close"]);
+    expect(calls).toEqual(["send:Now open a PR"]);
   });
 
   it("starts a thread in a recent project from dictation", async () => {
     const { session, calls } = car({
-      choose: () => project.key,
+      home: "threads",
+      choose: (title) => (title === "Threads" ? NEW_THREAD_KEY : project.key),
       heard: [
         { type: "speech", transcript: "Fix the flaky login test" },
         { type: "speech", transcript: "yes" },
       ],
     });
-    await session.select(NEW_THREAD_KEY);
-    expect(calls).toEqual(["start:t3code:Fix the flaky login test", "close"]);
+    await session.start();
+    expect(calls).toEqual(["start:t3code:Fix the flaky login test"]);
   });
 
-  it("stops a flow when the driver goes back", async () => {
-    const { session, calls } = car({});
-    const flow = session.select(thread.key);
-    session.voiceClosed();
-    await flow;
+  it("stops when the CarPlay screen goes away mid-thread", async () => {
+    const { session, calls } = car({
+      home: "next",
+      taps: {},
+      detail: { approval: null, userInput: null, latestMessage: "Done." },
+    });
+    const run = session.start();
+    session.stop();
+    await run;
     expect(calls).toEqual([]);
   });
 });

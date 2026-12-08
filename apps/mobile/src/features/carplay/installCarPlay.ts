@@ -134,7 +134,7 @@ async function run<W, A, E>(command: AtomCommand<W, A, E>, input: W) {
   throw failure instanceof Error ? failure : new Error(m(msg("The server didn't accept it.")));
 }
 
-/** Fork builds only: drives the CarPlay thread list and voice screen from the app's state. */
+/** Fork builds only: drives the CarPlay voice screen and lists from the app's state. */
 export function installCarPlay(): () => void {
   const native = isCarPlayBuild() ? getCarPlayModule() : null;
   if (!native) return () => {};
@@ -175,11 +175,9 @@ export function installCarPlay(): () => void {
   });
   const subscriptions = [
     native.addListener("onCarPlaySession", ({ connected }) => {
-      if (connected) session.start();
+      if (connected) void session.start();
       else session.stop();
     }),
-    native.addListener("onListSelect", ({ key }) => void session.select(key)),
-    native.addListener("onVoiceClosed", () => session.voiceClosed()),
     native.addListener("onVoiceButton", ({ buttonId }) => session.handleButton(buttonId)),
   ];
   void native.markReady();

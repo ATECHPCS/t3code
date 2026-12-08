@@ -31,32 +31,18 @@ export interface CarPlayListChoice {
   readonly detail: string | null;
 }
 
-export interface CarPlayListSection {
-  readonly header: string | null;
-  readonly items: ReadonlyArray<CarPlayListChoice>;
-}
-
 export interface CarPlayNativeEvents {
   /** The CarPlay screen connected or went away. */
   readonly onCarPlaySession: { readonly connected: boolean };
   /** A voice screen button was tapped. */
   readonly onVoiceButton: { readonly buttonId: string };
-  /** A row of the root list was tapped. */
-  readonly onListSelect: { readonly key: string };
-  /** The driver went back from the voice screen. */
-  readonly onVoiceClosed: Record<string, never>;
 }
 
-/** modules/t3-carplay: the CarPlay thread list, voice screen, speech output and on-device listening. */
+/** modules/t3-carplay: the CarPlay voice screen and lists, speech output and on-device listening. */
 export interface CarPlayNativeModule {
   /** Call once listeners are attached; native announces a connected screen then. */
   markReady(): Promise<void>;
-  /** Replaces the root list's rows. */
-  setRootList(emptyTitle: string, sections: ReadonlyArray<CarPlayListSection>): Promise<void>;
-  /** Shows a prompt on the voice screen, pushing it over the list when needed. */
   showPrompt(prompt: CarPlayPrompt): Promise<void>;
-  /** Pops back to the root list. */
-  closeVoice(): Promise<void>;
   speak(text: string): Promise<void>;
   stopSpeaking(): Promise<void>;
   listen(request: CarPlayListenRequest): Promise<CarPlayListenOutcome>;
