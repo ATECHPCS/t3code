@@ -33,6 +33,10 @@ public final class T3SiriModule: Module {
       MainActor.assumeIsolated { T3SiriBridge.shared.updateThreads(snapshots) }
     }.runOnQueue(.main)
 
+    AsyncFunction("getPushToStartToken") { () -> String? in
+      T3LiveActivityTokens.pushToStartToken()
+    }
+
     AsyncFunction("resolveRequest") { (id: String, result: [String: String]?, error: String?) in
       MainActor.assumeIsolated {
         T3SiriBridge.shared.resolve(id: id, result: result, error: error)

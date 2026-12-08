@@ -8,6 +8,7 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { loadOrCreateAgentAwarenessDeviceId, loadPreferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { workspaceConnections } from "../../state/workspace";
+import { getSiriModule } from "../../native/siri";
 import { addAgentPushToStartTokenListener, getAgentLiveActivities } from "./agentLiveActivity";
 import { resolveApsEnvironment } from "./registrationPayload";
 
@@ -87,6 +88,13 @@ async function syncOnce(observedPushToken?: string): Promise<void> {
   const preferences = await loadPreferences().catch(() => null);
   const liveActivitiesEnabled = preferences?.liveActivitiesEnabled !== false;
   const activityPushToken = liveActivitiesEnabled ? await readActivityPushToken() : null;
+  if (liveActivitiesEnabled && !lastPushToStartToken) {
+    // iOS may issue the token once; the native side keeps it across launches.
+    lastPushToStartToken =
+      (await getSiriModule()
+        ?.getPushToStartToken()
+        .catch(() => null)) ?? null;
+  }
   const input = {
     deviceId,
     label: Constants.deviceName ?? "iPhone",

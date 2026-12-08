@@ -70,8 +70,33 @@ struct LiveActivityAttributes: ActivityAttributes {
 enum T3LiveActivityTokens {
   @MainActor private static var observed: Set<String> = []
 
+  private static let pushToStartKey = "t3.liveActivity.pushToStartToken"
+
+  /// The push-to-start token iOS issued, saved because iOS may hand it out only once.
+  static func pushToStartToken() -> String? {
+    if #available(iOS 17.2, *), let data = Activity<LiveActivityAttributes>.pushToStartToken {
+      let token = hex(data)
+      UserDefaults.standard.set(token, forKey: pushToStartKey)
+      return token
+    }
+    return UserDefaults.standard.string(forKey: pushToStartKey)
+  }
+
+  private static func hex(_ data: Data) -> String {
+    data.map { String(format: "%02x", $0) }.joined()
+  }
+
   static func observe() {
     guard #available(iOS 17.2, *) else { return }
+    // Apple asks for this observer early in launch; a token that arrives before JS is saved.
+    Task {
+      for await data in Activity<LiveActivityAttributes>.pushToStartTokenUpdates {
+        let token = hex(data)
+        guard UserDefaults.standard.string(forKey: pushToStartKey) != token else { continue }
+        UserDefaults.standard.set(token, forKey: pushToStartKey)
+        await MainActor.run { register() }
+      }
+    }
     Task {
       for await activity in Activity<LiveActivityAttributes>.activityUpdates {
         let id = activity.id

@@ -43,6 +43,8 @@ export interface SiriNativeModule {
     result: Readonly<Record<string, string>> | null,
     error: string | null,
   ): Promise<void>;
+  /** The saved Live Activity push-to-start token, or null before iOS issues one. */
+  getPushToStartToken(): Promise<string | null>;
   addListener<Name extends keyof SiriNativeEvents>(
     eventName: Name,
     listener: (event: SiriNativeEvents[Name]) => void,
