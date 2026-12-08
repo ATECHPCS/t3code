@@ -807,7 +807,8 @@ function ensureAppStateListener(): void {
 }
 
 function publishWidget(source: AgentActivityWidgetSource): void {
-  if (!canRegisterRemoteLiveActivities()) {
+  // Fork builds paint the widget from their own threads (forkAgentActivityWidget.ts).
+  if (!canRegisterRemoteLiveActivities() || isDirectPushBuild()) {
     return;
   }
   publishAgentActivityWidget(source).catch((error: unknown) => {
