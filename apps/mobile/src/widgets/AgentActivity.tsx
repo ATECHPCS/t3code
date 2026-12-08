@@ -43,6 +43,8 @@ export interface AgentActivityRowProps {
   readonly deepLink: string;
   /** Fork direct push: the pending approval of a `waiting_for_approval` row. */
   readonly approvalRequestId?: string;
+  /** The thread that owns the approval: a subagent's child thread, else `threadId`. */
+  readonly approvalThreadId?: string;
   readonly approvalSummary?: string;
 }
 
@@ -201,7 +203,7 @@ function AgentActivity(
         <Link
           // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
           label={text?.approve ?? "Approve…"}
-          destination={`${deepLink}?t3approve=${encodeURIComponent(approvalRow.approvalRequestId ?? "")}`}
+          destination={`${deepLink}?t3approve=${encodeURIComponent(approvalRow.approvalRequestId ?? "")}&t3approveThread=${encodeURIComponent(approvalRow.approvalThreadId ?? approvalRow.threadId)}`}
           modifiers={[font({ weight: "semibold", size: 13 })]}
         />
         <Spacer minLength={0} />
@@ -212,7 +214,7 @@ function AgentActivity(
           target={JSON.stringify({
             action: "deny",
             environmentId: approvalRow.environmentId,
-            threadId: approvalRow.threadId,
+            threadId: approvalRow.approvalThreadId ?? approvalRow.threadId,
             requestId: approvalRow.approvalRequestId,
           })}
           modifiers={[font({ weight: "semibold", size: 13 })]}

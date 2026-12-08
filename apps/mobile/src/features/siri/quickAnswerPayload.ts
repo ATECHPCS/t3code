@@ -31,8 +31,9 @@ export function approvalReviewFromResponse(response: Notifications.NotificationR
 }
 
 /**
- * The Live Activity's Approve link: the thread's link with `t3approve` naming the request, so
- * the app opens on the thread and asks for the confirm there.
+ * The Live Activity's Approve link: the row's (top-level) thread link with `t3approve` naming the
+ * request and `t3approveThread` the thread that owns it (a subagent's child), so the app opens on
+ * the thread and asks for the confirm there.
  */
 export function approvalReviewFromUrl(url: string): {
   readonly target: AnswerTarget;
@@ -43,11 +44,12 @@ export function approvalReviewFromUrl(url: string): {
       url,
     );
   if (!match?.[1] || !match[2] || !match[3]) return null;
+  const owner = /[?&]t3approveThread=([^&#]+)/.exec(url)?.[1];
   try {
     return {
       target: {
         environmentId: EnvironmentId.make(decodeURIComponent(match[1])),
-        threadId: ThreadId.make(decodeURIComponent(match[2])),
+        threadId: ThreadId.make(decodeURIComponent(owner ?? match[2])),
       },
       requestId: decodeURIComponent(match[3]),
     };

@@ -42,6 +42,14 @@ describe("approvalReviewFromUrl", () => {
     });
   });
 
+  it("targets the thread that owns the approval, not the row's top-level thread", () => {
+    expect(
+      approvalReviewFromUrl(
+        "t3code://threads/env/parent?t3approve=req-1&t3approveThread=child%2F1",
+      ),
+    ).toEqual({ target: { environmentId: "env", threadId: "child/1" }, requestId: "req-1" });
+  });
+
   it("ignores thread links without an approval", () => {
     expect(approvalReviewFromUrl("t3code://threads/env/thread")).toBeNull();
     expect(approvalReviewFromUrl("t3code://threads/env/thread?prompt=hi")).toBeNull();
