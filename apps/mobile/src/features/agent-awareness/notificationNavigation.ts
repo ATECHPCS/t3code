@@ -9,6 +9,18 @@ import { consumeLastAgentNotificationResponse } from "./notificationResponseCons
 
 let deepLinkOnScreen: string | null = null;
 
+/**
+ * Fork builds answer some actions without opening a thread (features/siri). Returns true for a
+ * response it consumed entirely; otherwise the response still opens its thread.
+ */
+let quickAnswerResponseHandler:
+  | ((response: Notifications.NotificationResponse, firstSeen: boolean) => boolean)
+  | null = null;
+
+export function setQuickAnswerResponseHandler(handler: typeof quickAnswerResponseHandler): void {
+  quickAnswerResponseHandler = handler;
+}
+
 /** Called with the workspace pathname on every root navigation state change. */
 export function setAgentNotificationPathname(pathname: string): void {
   deepLinkOnScreen = threadDeepLinkOnScreen(pathname);
@@ -29,6 +41,8 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
   });
 
   const handleResponse = (response: Notifications.NotificationResponse): void => {
+    const firstSeen = !handledResponseIds.has(response.notification.request.identifier);
+    if (quickAnswerResponseHandler?.(response, firstSeen)) return;
     routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
   };
   const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);

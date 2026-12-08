@@ -35,6 +35,8 @@ export function agentActivityText(
     statusOutOfDate: resolve(msg("Agent status out of date")),
     approval: resolve(msg({ context: "agent waits for an approval" })`Approval`),
     input: resolve(msg({ context: "agent waits for user input" })`Input`),
+    approve: resolve(msg("Approve…")),
+    deny: resolve(msg({ context: "verb, denies a request" })`Deny`),
     noActiveAgents: resolve(msg("No active agents")),
     activeAgents: countTable(maxCount, (count) =>
       resolve(

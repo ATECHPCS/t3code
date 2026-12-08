@@ -1,6 +1,13 @@
 {
-  "platforms": ["apple"],
+  "platforms": [
+    "apple"
+  ],
   "apple": {
-    "modules": ["T3SiriModule"]
+    "modules": [
+      "T3SiriModule"
+    ],
+    "appDelegateSubscribers": [
+      "T3QuickActionsAppDelegateSubscriber"
+    ]
   }
 }

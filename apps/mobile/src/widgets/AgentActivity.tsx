@@ -1,4 +1,4 @@
-import { HStack, Image, Spacer, Text, VStack, ZStack } from "@expo/ui/swift-ui";
+import { Button, HStack, Image, Link, Spacer, Text, VStack, ZStack } from "@expo/ui/swift-ui";
 import type { ComponentProps } from "react";
 import {
   accessibilityElement,
@@ -41,6 +41,9 @@ export interface AgentActivityRowProps {
   readonly status: string;
   readonly updatedAt: string;
   readonly deepLink: string;
+  /** Fork direct push: the pending approval of a `waiting_for_approval` row. */
+  readonly approvalRequestId?: string;
+  readonly approvalSummary?: string;
 }
 
 /**
@@ -56,6 +59,8 @@ export interface AgentActivityText {
   readonly statusOutOfDate: string;
   readonly approval: string;
   readonly input: string;
+  readonly approve?: string;
+  readonly deny?: string;
   readonly noActiveAgents: string;
   readonly activeAgents: Readonly<Record<string, string>>;
   readonly active: Readonly<Record<string, string>>;
@@ -181,6 +186,39 @@ function AgentActivity(
       ? `t3code://${deepLinkRow.deepLink.slice(1)}`
       : null;
   const linkModifiers = deepLink ? [widgetURL(deepLink)] : [];
+
+  // Approve opens the app to a read-back and a confirm; Deny answers in place (fork builds).
+  const approvalRow =
+    attentionRow?.phase === "waiting_for_approval" &&
+    attentionRow.approvalRequestId &&
+    deepLink &&
+    !environment.isStale
+      ? attentionRow
+      : null;
+  const renderApprovalActions = () =>
+    approvalRow ? (
+      <HStack spacing={8} alignment="center">
+        <Link
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
+          label={text?.approve ?? "Approve…"}
+          destination={`${deepLink}?t3approve=${encodeURIComponent(approvalRow.approvalRequestId ?? "")}`}
+          modifiers={[font({ weight: "semibold", size: 13 })]}
+        />
+        <Spacer minLength={0} />
+        <Button
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
+          label={text?.deny ?? "Deny"}
+          role="destructive"
+          target={JSON.stringify({
+            action: "deny",
+            environmentId: approvalRow.environmentId,
+            threadId: approvalRow.threadId,
+            requestId: approvalRow.approvalRequestId,
+          })}
+          modifiers={[font({ weight: "semibold", size: 13 })]}
+        />
+      </HStack>
+    ) : null;
 
   type SFName = NonNullable<ComponentProps<typeof Image>["systemName"]>;
   const phaseSymbol = (phase: AgentActivityPhase): SFName => {
@@ -309,6 +347,7 @@ function AgentActivity(
         {row2 ? renderCompactRow(row2) : null}
         {row3 ? renderCompactRow(row3) : null}
         {row4 ? renderCompactRow(row4) : null}
+        {renderApprovalActions()}
       </VStack>
     ),
     bannerSmall: (
@@ -407,6 +446,7 @@ function AgentActivity(
         {row0 ? renderCompactRow(row0) : null}
         {row1 ? renderCompactRow(row1) : null}
         {row2 ? renderCompactRow(row2) : null}
+        {renderApprovalActions()}
       </VStack>
     ),
   };

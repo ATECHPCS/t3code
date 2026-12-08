@@ -1,0 +1,139 @@
+import ExpoModulesCore
+import ExpoNotifications
+import UIKit
+import UserNotifications
+
+/// Notification actions and Live Activity buttons that answer without opening
+/// the app. Both can launch the app in the background with no scene, so React
+/// Native would never start; this starts it (through the bridge) and hands the
+/// answer to JS, under a background task that keeps the app alive meanwhile.
+/// Approve is never here: it opens the app to a read-back and a confirm.
+enum T3QuickActions {
+  static let denyAction = "t3.deny"
+  static let replyAction = "t3.reply"
+  /// expo-widgets posts this when a Live Activity button runs its LiveActivityIntent.
+  static let liveActivityInteraction = Notification.Name("onExpoWidgetsUserInteraction")
+
+  @MainActor
+  static func perform(
+    _ kind: String,
+    environmentId: String,
+    threadId: String,
+    text: String = "",
+    requestId: String
+  ) {
+    guard !environmentId.isEmpty, !threadId.isEmpty else { return }
+    let backgroundTask = BackgroundTask()
+    Task { @MainActor in
+      defer { backgroundTask.end() }
+      do {
+        _ = try await T3SiriBridge.shared.request(
+          kind,
+          environmentId: environmentId,
+          threadId: threadId,
+          text: text,
+          requestId: requestId
+        )
+      } catch {
+        await reportFailure(error.localizedDescription, environmentId: environmentId, threadId: threadId)
+      }
+    }
+  }
+
+  /// A silent failure would leave the user thinking the agent got the answer.
+  private static func reportFailure(_ message: String, environmentId: String, threadId: String) async {
+    let content = UNMutableNotificationContent()
+    content.title = "T3 Code couldn't send that"
+    content.body = message
+    content.userInfo = ["body": ["environmentId": environmentId, "threadId": threadId]]
+    let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+    try? await UNUserNotificationCenter.current().add(request)
+  }
+}
+
+/// Keeps a background launch alive while JS starts and answers (iOS allows about 30 s).
+@MainActor
+private final class BackgroundTask {
+  private var id = UIBackgroundTaskIdentifier.invalid
+
+  init() {
+    id = UIApplication.shared.beginBackgroundTask(withName: "t3.quick-answer") { [weak self] in
+      MainActor.assumeIsolated { self?.end() }
+    }
+  }
+
+  func end() {
+    guard id != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(id)
+    id = .invalid
+  }
+}
+
+/// Receives the background notification actions before any JS runs.
+final class T3NotificationActionDelegate: NotificationDelegate {
+  static let shared = T3NotificationActionDelegate()
+
+  func didReceive(_ response: UNNotificationResponse, completionHandler: @escaping () -> Void) -> Bool {
+    let action = response.actionIdentifier
+    guard action == T3QuickActions.denyAction || action == T3QuickActions.replyAction else {
+      return false
+    }
+    let body = response.notification.request.content.userInfo["body"] as? [String: Any] ?? [:]
+    let environmentId = body["environmentId"] as? String ?? ""
+    let threadId = body["threadId"] as? String ?? ""
+    if action == T3QuickActions.denyAction {
+      let requestId = body["approvalRequestId"] as? String ?? ""
+      Task { @MainActor in
+        T3QuickActions.perform("deny", environmentId: environmentId, threadId: threadId, requestId: requestId)
+      }
+    } else {
+      let text = (response as? UNTextInputNotificationResponse)?.userText ?? ""
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+      let requestId = body["requestId"] as? String ?? ""
+      Task { @MainActor in
+        T3QuickActions.perform(
+          "reply",
+          environmentId: environmentId,
+          threadId: threadId,
+          text: text,
+          requestId: requestId
+        )
+      }
+    }
+    return true
+  }
+}
+
+/// Registers both listeners at launch, before iOS delivers the action that launched the app.
+public final class T3QuickActionsAppDelegateSubscriber: ExpoAppDelegateSubscriber {
+  private var liveActivityObserver: NSObjectProtocol?
+
+  public func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    NotificationCenterManager.shared.addDelegate(T3NotificationActionDelegate.shared)
+    liveActivityObserver = NotificationCenter.default.addObserver(
+      forName: T3QuickActions.liveActivityInteraction,
+      object: nil,
+      queue: .main
+    ) { notification in
+      let event = notification.userInfo?["eventData"] as? [String: Any]
+      guard let target = event?["target"] as? String,
+            let data = target.data(using: .utf8),
+            let button = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+            button["action"] == "deny" else {
+        return
+      }
+      Task { @MainActor in
+        T3QuickActions.perform(
+          "deny",
+          environmentId: button["environmentId"] ?? "",
+          threadId: button["threadId"] ?? "",
+          requestId: button["requestId"] ?? ""
+        )
+      }
+    }
+    return true
+  }
+}

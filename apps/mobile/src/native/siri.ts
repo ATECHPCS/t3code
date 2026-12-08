@@ -12,11 +12,14 @@ export interface SiriWaitingThread {
 export type SiriRequestKind = "summary" | "describeApproval" | "approve" | "deny" | "reply";
 
 export interface SiriNativeEvents {
-  /** An App Intent needs the app; answer with resolveRequest. */
+  /** An App Intent, notification action or Live Activity button needs the app. */
   readonly onSiriRequest: {
     readonly id: string;
     readonly kind: SiriRequestKind;
+    /** Siri names threads by cache key; notifications and the Live Activity by ids. */
     readonly threadKey: string;
+    readonly environmentId: string;
+    readonly threadId: string;
     readonly text: string;
     readonly requestId: string;
   };

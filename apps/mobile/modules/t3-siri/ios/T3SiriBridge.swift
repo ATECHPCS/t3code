@@ -122,7 +122,9 @@ public final class T3SiriBridge {
   /// whose message Siri can speak.
   public func request(
     _ kind: String,
-    threadKey: String,
+    threadKey: String = "",
+    environmentId: String = "",
+    threadId: String = "",
     text: String = "",
     requestId: String = "",
     timeout: Duration? = nil
@@ -135,6 +137,8 @@ public final class T3SiriBridge {
         "id": id,
         "kind": kind,
         "threadKey": threadKey,
+        "environmentId": environmentId,
+        "threadId": threadId,
         "text": text,
         "requestId": requestId,
       ])

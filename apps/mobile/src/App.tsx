@@ -248,9 +248,10 @@ const appServiceDisposers = [
   installThreadOutboxDelivery(),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
+  // Before notification routing, so a cold-start action reaches its fork handler.
+  installSiri(),
   installAgentNotificationNavigation(linkToAppPath),
   installDirectPushRegistration(),
-  installSiri(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
