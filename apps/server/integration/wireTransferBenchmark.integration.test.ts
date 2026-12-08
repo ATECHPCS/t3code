@@ -167,6 +167,7 @@ import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as AcpRegistrySessions from "../src/provider/AcpRegistrySessions.ts";
 import * as AntigravityInstallation from "../src/provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "../src/provider/CodexInstallation.ts";
+import * as DirectPush from "../src/directPush/DirectPush.ts";
 import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as ModelManifest from "../src/provider/ModelManifest.ts";
 import * as ProviderAuthService from "../src/provider/ProviderAuthService.ts";
@@ -1309,6 +1310,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerUnusedServices = Layer.mergeAll(
         Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
         Layer.mock(DocumentText.DocumentText)({}),
+        Layer.mock(DirectPush.DirectPush)({}),
         Layer.mock(ServerSecretStore.ServerSecretStore)({}),
         Layer.mock(SecretCheck.SecretCheck)({}),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
