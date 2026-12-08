@@ -123,11 +123,13 @@ describe("APNs request parts", () => {
         threadId: ThreadId.make("thread/1"),
         title: "Fix the build",
         body: "Done: Project",
+        timeSensitive: false,
       }),
       {
         aps: {
           alert: { title: "Fix the build", body: "Done: Project" },
           sound: "default",
+          "interruption-level": "active",
           "thread-id": "env 1/thread/1",
         },
         body: {
@@ -137,6 +139,17 @@ describe("APNs request parts", () => {
         },
       },
     );
+  });
+
+  it("marks approval and input alerts time-sensitive", () => {
+    const payload = apnsAlertPayload({
+      environmentId: EnvironmentId.make("env 1"),
+      threadId: ThreadId.make("thread/1"),
+      title: "Fix the build",
+      body: "Approval: Project",
+      timeSensitive: true,
+    });
+    assert.equal(payload.aps["interruption-level"], "time-sensitive");
   });
 
   it("drops only tokens APNs says are dead", () => {
