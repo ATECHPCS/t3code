@@ -334,10 +334,14 @@ describe("DirectPush Live Activity tokens", () => {
           assert.equal(unknown._tag, "DirectPushUnknownDeviceError");
           yield* service.registerDevice(device("phone", "aaa"));
           yield* service.registerLiveActivity({ deviceId: "phone", activityPushToken: "la1" });
-          yield* service.registerDevice(device("phone", "bbb"));
+          yield* service.registerDevice({ ...device("phone", "bbb"), pushToStartToken: "pts1" });
         }).pipe(Effect.provide(DirectPush.layer)),
       );
       assert.deepStrictEqual(yield* readTokens, [["phone", "la1"]]);
+      const stored = JSON.parse(yield* fs.readFileString(filePath)) as {
+        devices: Array<{ pushToStartToken?: string }>;
+      };
+      assert.equal(stored.devices[0]?.pushToStartToken, "pts1");
 
       yield* Effect.scoped(
         Effect.gen(function* () {

@@ -8,6 +8,7 @@ import {
   liveActivityPayload,
   liveActivityPriority,
   makeLiveActivityAggregate,
+  shouldPushToStart,
 } from "./directPushLiveActivity.ts";
 
 const NOW_MS = Date.parse("2026-12-07T12:00:00.000Z");
@@ -231,5 +232,48 @@ describe("liveActivityPayload", () => {
       liveActivityPayload({ decision: { kind: "end", aggregate: null }, nowSeconds }),
       { aps: { timestamp: nowSeconds, event: "end", "dismissal-date": nowSeconds + 15 } },
     );
+  });
+});
+
+describe("push-to-start", () => {
+  const running = aggregateOf(state("a", "running"))!;
+  const start = (overrides: Partial<Parameters<typeof shouldPushToStart>[0]> = {}) =>
+    shouldPushToStart({
+      enabled: true,
+      aggregate: running,
+      armed: true,
+      lastStartAtMs: null,
+      nowMs: NOW_MS,
+      ...overrides,
+    });
+
+  it("starts a card once active work appears", () => {
+    assert.isTrue(start());
+    assert.isTrue(start({ lastStartAtMs: NOW_MS - 10 * 60 * 1_000 }));
+  });
+
+  it("does not start without active work, when off, twice per stretch, or within ten minutes", () => {
+    assert.isFalse(start({ aggregate: null }));
+    assert.isFalse(start({ aggregate: aggregateOf(state("a", "completed")) }));
+    assert.isFalse(start({ enabled: false }));
+    assert.isFalse(start({ armed: false }));
+    assert.isFalse(start({ lastStartAtMs: NOW_MS - 9 * 60 * 1_000 }));
+  });
+
+  it("sends a quiet start with the app's attributes type", () => {
+    const decision = { kind: "start", aggregate: running } as const;
+    const nowSeconds = NOW_MS / 1_000;
+    assert.deepStrictEqual(liveActivityPayload({ decision, nowSeconds }), {
+      aps: {
+        timestamp: nowSeconds,
+        event: "start",
+        "content-state": { name: "AgentActivity", props: JSON.stringify(running) },
+        "stale-date": nowSeconds + 600,
+        "attributes-type": "LiveActivityAttributes",
+        attributes: {},
+        alert: { title: "T3 Code", body: "Agent work started" },
+      },
+    });
+    assert.equal(liveActivityPriority(decision), "10");
   });
 });
