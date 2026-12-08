@@ -7,6 +7,9 @@ included:
   - modules/t3-voice-transcription/ios
   - modules/t3-siri/ios
   - plugins/siri
+  - modules/t3-carplay/ios
+  - plugins/carplay
+  - plugins/headless
 
 excluded:
   - ios/Pods

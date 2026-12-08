@@ -42,6 +42,7 @@ import { installDirectPushRegistration } from "./features/agent-awareness/direct
 import { installForkAgentActivityWidget } from "./features/agent-awareness/forkAgentActivityWidget";
 import { installForkLiveActivityPriming } from "./features/agent-awareness/forkLiveActivity";
 import { installSiri } from "./features/siri/installSiri";
+import { installCarPlay } from "./features/carplay/installCarPlay";
 import {
   installAppShortcuts,
   republishAppShortcuts,
@@ -256,6 +257,7 @@ const appServiceDisposers = [
   installDirectPushRegistration(),
   installForkAgentActivityWidget(),
   installForkLiveActivityPriming(),
+  installCarPlay(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),

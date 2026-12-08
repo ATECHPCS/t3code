@@ -45,7 +45,7 @@ const delegatedState = (shell: EnvironmentThreadShell): WaitingThreadState | nul
       : null;
 
 /**
- * Threads waiting on the user, newest first. A child thread that waits is
+ * Threads waiting on the user, newest first. Siri and CarPlay both read this list. A child thread that waits is
  * listed itself; its parent is listed only when the waiting child has no row
  * of its own (a provider's native subagent).
  */
@@ -156,7 +156,8 @@ export function canDecideByVoice(approval: ThreadPendingApproval): boolean {
   );
 }
 
-const words = (transcript: string) =>
+/** Lowercased words of a transcript, punctuation dropped. */
+export const spokenWords = (transcript: string) =>
   transcript
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
@@ -173,9 +174,9 @@ export function spokenUserInputAnswers(
 ): Record<string, PendingUserInputAnswer> | null {
   if (questions.length !== 1) return null;
   const question = questions[0]!;
-  const heard = words(transcript).join(" ");
+  const heard = spokenWords(transcript).join(" ");
   const option = question.options.find((candidate) => {
-    const label = words(candidate.label).join(" ");
+    const label = spokenWords(candidate.label).join(" ");
     return label.length > 0 && (heard === label || heard.includes(label));
   });
   return buildPendingUserInputAnswers(questions, {

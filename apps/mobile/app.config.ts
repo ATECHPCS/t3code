@@ -255,6 +255,11 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   },
 ];
 
+const carPlayPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
+  "./plugins/withCarPlay.cjs",
+  { entitlement: repoEnv.T3CODE_FORK_CARPLAY_ENTITLEMENT === "1" },
+];
+
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
 const config: ExpoConfig = {
@@ -509,12 +514,15 @@ const config: ExpoConfig = {
     "./plugins/withAndroidFreshLaunchIntent.cjs",
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
     ...(isForkBuild ? ["./plugins/withSiri.cjs"] : []),
+    // The entitlement waits for Apple's grant: a device build fails to sign while the profile lacks it.
+    ...(isForkBuild ? [carPlayPlugin] : []),
   ],
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
     directPush: isForkBuild,
     siri: isForkBuild,
+    carPlay: isForkBuild,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,
     },

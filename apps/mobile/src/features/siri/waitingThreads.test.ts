@@ -6,6 +6,7 @@ import { EnvironmentId, ProjectId, RuntimeRequestId, ThreadId } from "@t3tools/c
 import { makeThreadShellFixture } from "../../test-fixtures";
 import {
   selectWaitingThreads,
+  speakableText,
   spokenApprovalConfirmation,
   spokenUserInputAnswers,
   spokenWaitingSummary,
@@ -71,6 +72,16 @@ describe("selectWaitingThreads", () => {
 });
 
 describe("speech", () => {
+  it("drops markdown and code and cuts long text at a sentence", () => {
+    expect(
+      speakableText("## Done\n- Fixed `foo`\n```ts\nconst x = 1;\n```\nSee [PR](https://x)"),
+    ).toBe("Done Fixed foo (code omitted) See PR");
+    const long = `${"This sentence is long enough. ".repeat(10)}Tail`;
+    expect(speakableText(long, 100)).toBe(
+      "This sentence is long enough. This sentence is long enough. This sentence is long enough.…",
+    );
+  });
+
   it("reads back the command before approving", () => {
     expect(
       spokenApprovalConfirmation({
