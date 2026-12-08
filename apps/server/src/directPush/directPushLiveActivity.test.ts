@@ -196,6 +196,16 @@ describe("chooseLiveActivityDelivery", () => {
       { kind: "update", aggregate: later, urgent: false },
     );
   });
+
+  it("repaints an unchanged card before iOS marks it out of date", () => {
+    assert.isNull(
+      choose({ aggregate: running, delivered: running, deliveredAtMs: NOW_MS - 60_000 }),
+    );
+    assert.deepStrictEqual(
+      choose({ aggregate: running, delivered: running, deliveredAtMs: NOW_MS - 4 * 60_000 }),
+      { kind: "update", aggregate: running, urgent: false },
+    );
+  });
 });
 
 describe("liveActivityPayload", () => {

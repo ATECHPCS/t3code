@@ -536,6 +536,12 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.asVoid);
   });
 
+  // Awareness events only arrive on changes; a steady run needs a clock to keep its card fresh.
+  yield* Effect.forkIn(
+    Effect.sleep(60_000).pipe(Effect.andThen(requestLiveActivitySync), Effect.forever),
+    scope,
+  );
+
   // In-memory only: after a restart each thread's first observation is a baseline, not an alert.
   const lastPhaseByThread = new Map<ThreadId, RelayAgentAwarenessPhase | null>();
   const heldCompletions = new Map<ThreadId, object>();
