@@ -14865,5 +14865,8 @@
   "ad4799ce7d6f2213": ["This connection can't start threads in ", ["project"], "."],
   "511b07861ee7386d": [["project"], " has no model available."],
   "d98b1a9a550345d8": ["No branch to start from in ", ["project"], "."],
-  "0e79ff38586718b7": "Next"
+  "0e79ff38586718b7": "Next",
+  "297f415036fbc412": "History",
+  "8032265dfba9b7e8": "You",
+  "1ebe9fef54dbb702": "Agent"
 }

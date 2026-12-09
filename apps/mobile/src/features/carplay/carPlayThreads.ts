@@ -1,4 +1,7 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import type {
   ThreadPendingApproval,
   ThreadUserInputQuestion,
@@ -7,8 +10,10 @@ import type { EnvironmentId, OrchestrationV2ThreadProjection, ProjectId } from "
 import { msg, part, plural } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { compareTimestamps, relativeTime } from "../../lib/time";
 import {
   selectWaitingThreads,
+  waitingThreadDetail,
   speakableText,
   spokenWords,
   type WaitingThread,
@@ -20,12 +25,12 @@ export {
   speakableText,
   spokenApproval,
   spokenUserInputAnswers,
-  waitingThreadDetail,
 } from "../siri/waitingThreads";
 
 /** Lists stay short while driving. */
 export const CARPLAY_THREAD_LIMIT = 12;
 export const CARPLAY_PROJECT_LIMIT = 5;
+export const CARPLAY_HISTORY_LIMIT = 10;
 /** Longest agent message read aloud, in characters. */
 export const CARPLAY_SPOKEN_TEXT_LIMIT = 600;
 
@@ -40,18 +45,91 @@ export function quickReplies(saved: ReadonlyArray<string> | undefined): Readonly
   return (saved ?? DEFAULT_QUICK_REPLIES).map((reply) => reply.trim()).filter(Boolean);
 }
 
-export type CarPlayThread = WaitingThread;
+/** Waiting threads carry what they need; recent ones say whether an agent is working. */
+export interface CarPlayThread extends Omit<WaitingThread, "state"> {
+  readonly state: WaitingThread["state"] | "working" | "idle";
+  readonly updatedAt: string;
+}
 
+export const isWaiting = (thread: CarPlayThread) =>
+  thread.state === "approval" || thread.state === "input";
+
+/**
+ * Threads waiting on the driver first, then the most recently active others.
+ * Child threads appear only while they wait, so the list stays short.
+ */
 export function selectCarPlayThreads(
   shells: ReadonlyArray<EnvironmentThreadShell>,
   projectTitles: ReadonlyMap<string, string>,
   limit = CARPLAY_THREAD_LIMIT,
 ): ReadonlyArray<CarPlayThread> {
-  return selectWaitingThreads(shells, projectTitles, limit);
+  const byKey = new Map(shells.map((shell) => [`${shell.environmentId}/${shell.id}`, shell]));
+  const waiting: CarPlayThread[] = selectWaitingThreads(shells, projectTitles, limit).map(
+    (thread) => ({ ...thread, updatedAt: byKey.get(thread.key)?.updatedAt ?? thread.waitingSince }),
+  );
+  const waitingKeys = new Set(waiting.map((thread) => thread.key));
+  const recent: CarPlayThread[] = shells
+    .filter(
+      (shell) =>
+        shell.archivedAt === null &&
+        shell.deletedAt === null &&
+        shell.lineage.parentThreadId === null &&
+        !waitingKeys.has(`${shell.environmentId}/${shell.id}`),
+    )
+    .sort((a, b) => compareTimestamps(b.updatedAt, a.updatedAt))
+    .slice(0, Math.max(0, limit - waiting.length))
+    .map((shell) => ({
+      key: `${shell.environmentId}/${shell.id}`,
+      environmentId: shell.environmentId,
+      threadId: shell.id,
+      title: shell.title.trim() || m(msg("Untitled thread")),
+      project: projectTitles.get(`${shell.environmentId}/${shell.projectId}`) ?? null,
+      state: threadRuntimeIsActive(shell.runtime) ? "working" : "idle",
+      waitingSince: shell.updatedAt,
+      updatedAt: shell.updatedAt,
+    }));
+  return [...waiting, ...recent];
+}
+
+/** The list row's second line: what it needs, or whether it is working and when it last moved. */
+export function carPlayThreadDetail(thread: CarPlayThread, nowMs = Date.now()): string {
+  if (thread.state === "approval" || thread.state === "input") {
+    return waitingThreadDetail({ ...thread, state: thread.state });
+  }
+  const parts = [
+    thread.state === "working" ? m(msg("Working")) : relativeTime(thread.updatedAt, nowMs),
+    thread.project,
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+export interface CarPlayHistoryEntry {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+}
+
+/** The newest user and agent messages, newest first, for the History list. */
+export function conversationHistory(
+  projection: Pick<OrchestrationV2ThreadProjection, "turnItems" | "messages">,
+  limit = CARPLAY_HISTORY_LIMIT,
+): ReadonlyArray<CarPlayHistoryEntry> {
+  const entries: CarPlayHistoryEntry[] = [];
+  for (let index = projection.turnItems.length - 1; index >= 0; index -= 1) {
+    if (entries.length >= limit) break;
+    const item = projection.turnItems[index]!;
+    if (item.type !== "assistant_message" && item.type !== "user_message") continue;
+    const text = item.textOmitted
+      ? (projection.messages.find((message) => message.id === item.messageId)?.text ?? "")
+      : item.text;
+    if (!text.trim()) continue;
+    entries.push({ role: item.type === "user_message" ? "user" : "assistant", text });
+  }
+  return entries;
 }
 
 /** Home's title and first words. */
-export function spokenThreadSummary(threads: ReadonlyArray<CarPlayThread>): string {
+export function spokenThreadSummary(all: ReadonlyArray<CarPlayThread>): string {
+  const threads = all.filter(isWaiting);
   if (threads.length === 0) return m(msg("Nothing is waiting on you."));
   return m(
     msg`${plural(

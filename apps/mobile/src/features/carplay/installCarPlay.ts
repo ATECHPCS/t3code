@@ -26,6 +26,7 @@ import {
 } from "../../state/threads";
 import { CarPlaySession, type CarPlayThreadDetail } from "./carPlaySession";
 import {
+  conversationHistory,
   latestAgentMessage,
   quickReplies,
   recentCarPlayProjects,
@@ -124,6 +125,7 @@ async function loadThread(thread: CarPlayThread): Promise<CarPlayThreadDetail> {
         : null,
     userInput: requests?.userInputs[0] ?? null,
     latestMessage: latestAgentMessage(projection),
+    history: conversationHistory(projection),
   };
 }
 

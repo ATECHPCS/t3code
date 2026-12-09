@@ -15,7 +15,8 @@ import type {
 import {
   CARPLAY_SPOKEN_TEXT_LIMIT,
   canDecideByVoice,
-  waitingThreadDetail,
+  carPlayThreadDetail,
+  isWaiting,
   parseSpokenYesNo,
   speakableText,
   spokenApproval,
@@ -23,6 +24,7 @@ import {
   spokenQuestion,
   spokenThreadSummary,
   spokenUserInputAnswers,
+  type CarPlayHistoryEntry,
   type CarPlayProject,
   type CarPlayThread,
 } from "./carPlayThreads";
@@ -57,6 +59,9 @@ const BUTTON = {
   get reply() {
     return button("reply", m(msg({ context: "verb, replies to a thread" })`Reply`), "mic.fill");
   },
+  get history() {
+    return button("history", m(msg("History")), "clock.arrow.circlepath");
+  },
   get quick() {
     return button("quick", m(msg("Quick reply")), "text.bubble");
   },
@@ -86,6 +91,8 @@ export interface CarPlayThreadDetail {
   readonly approval: CarPlayApproval | null;
   readonly userInput: ThreadPendingUserInput | null;
   readonly latestMessage: string | null;
+  /** Newest first. */
+  readonly history: ReadonlyArray<CarPlayHistoryEntry>;
 }
 
 type CarPlayNative = Pick<
@@ -101,8 +108,9 @@ type CarPlayNative = Pick<
 
 export interface CarPlaySessionDependencies {
   readonly native: CarPlayNative;
+  /** Waiting threads first, then recent ones. */
   readonly threads: () => ReadonlyArray<CarPlayThread>;
-  /** Calls back when the waiting threads may have changed; returns an unsubscribe. */
+  /** Calls back when the threads may have changed; returns an unsubscribe. */
   readonly watchThreads: (changed: () => void) => () => void;
   readonly recentProjects: () => ReadonlyArray<CarPlayProject>;
   readonly quickReplies: () => ReadonlyArray<string>;
@@ -130,9 +138,9 @@ const message = (error: unknown) =>
 
 /**
  * One CarPlay connection, voice first. Home speaks how many threads need the
- * driver and offers Threads (a list with New thread on top) and Next (the
- * newest waiting thread). A thread reads its request aloud and takes the
- * answer from the screen's buttons or by voice, then returns home.
+ * driver and offers Threads (New thread, the waiting threads, then recent ones)
+ * and Next (the newest waiting thread). A thread reads its request or latest
+ * reply aloud and takes the answer from the screen's buttons or by voice.
  */
 export class CarPlaySession {
   private abort: AbortController | null = null;
@@ -195,7 +203,10 @@ export class CarPlaySession {
     const showHome = () => {
       const threads = this.deps.threads();
       const summary = spokenThreadSummary(threads);
-      this.prompt(summary, threads.length > 0 ? [BUTTON.threads, BUTTON.next] : [BUTTON.threads]);
+      this.prompt(
+        summary,
+        threads.some(isWaiting) ? [BUTTON.threads, BUTTON.next] : [BUTTON.threads],
+      );
       return summary;
     };
     await this.say(showHome(), signal);
@@ -212,7 +223,7 @@ export class CarPlaySession {
     }
     const threads = this.deps.threads();
     if (tapped === BUTTON.next.id) {
-      const next = threads[0];
+      const next = threads.find(isWaiting);
       if (next) await this.openThread(next, signal);
       return;
     }
@@ -222,7 +233,7 @@ export class CarPlaySession {
       ...threads.map((thread) => ({
         key: thread.key,
         title: thread.title,
-        detail: waitingThreadDetail(thread),
+        detail: carPlayThreadDetail(thread),
       })),
     ]);
     if (signal.aborted) throw cancelled();
@@ -353,13 +364,17 @@ export class CarPlaySession {
     detail: CarPlayThreadDetail,
     signal: AbortSignal,
   ) {
-    this.prompt(thread.title, [BUTTON.reply, BUTTON.quick]);
+    const buttons =
+      detail.history.length > 0
+        ? [BUTTON.reply, BUTTON.quick, BUTTON.history]
+        : [BUTTON.reply, BUTTON.quick];
+    this.prompt(thread.title, buttons);
     const body = detail.latestMessage
       ? speakableText(detail.latestMessage, CARPLAY_SPOKEN_TEXT_LIMIT)
       : m(msg("No agent reply yet."));
     const question = detail.userInput ? ` ${spokenQuestion(detail.userInput.questions)}` : "";
     await this.say(`${thread.title}. ${body}${question}`, signal);
-    const reply = await this.takeReply(thread.title, [], signal);
+    const reply = await this.takeReply(thread.title, [], signal, detail.history);
     if (reply === null) return;
     if (
       reply.dictated &&
@@ -379,9 +394,17 @@ export class CarPlaySession {
     title: string,
     options: ReadonlyArray<string>,
     signal: AbortSignal,
+    history: ReadonlyArray<CarPlayHistoryEntry> = [],
   ): Promise<{ readonly text: string; readonly dictated: boolean } | null> {
+    const buttons = this.shown.buttons;
     await this.release();
-    const tapped = this.takePendingButton() ?? (await this.waitForButton(signal, THREAD_IDLE_MS));
+    let tapped = this.takePendingButton() ?? (await this.waitForButton(signal, THREAD_IDLE_MS));
+    while (tapped === BUTTON.history.id) {
+      await this.readHistory(history, signal);
+      this.prompt(title, buttons);
+      await this.release();
+      tapped = this.takePendingButton() ?? (await this.waitForButton(signal, THREAD_IDLE_MS));
+    }
     if (tapped === BUTTON.quick.id) {
       const choices = [...options, ...this.deps.quickReplies()];
       const key = await this.deps.native.choose(
@@ -397,6 +420,28 @@ export class CarPlaySession {
     const heard = await this.listenFor(DICTATION_LISTEN, [BUTTON.send.id], signal);
     this.prompt(title, []);
     return heard.type === "speech" ? { text: heard.transcript, dictated: true } : null;
+  }
+
+  /** Lists the recent messages; a tapped one is read aloud. */
+  private async readHistory(history: ReadonlyArray<CarPlayHistoryEntry>, signal: AbortSignal) {
+    const you = m(msg({ context: "the driver, as the sender of a message" })`You`);
+    const agent = m(msg({ context: "the coding agent, as the sender of a message" })`Agent`);
+    const key = await this.deps.native.choose(
+      m(msg("History")),
+      history.map((entry, index) => ({
+        key: String(index),
+        title: entry.role === "user" ? you : agent,
+        detail: speakableText(entry.text, 120),
+      })),
+    );
+    if (signal.aborted) throw cancelled();
+    const entry = key === null ? undefined : history[Number(key)];
+    if (entry) {
+      await this.say(
+        `${entry.role === "user" ? you : agent}: ${speakableText(entry.text, CARPLAY_SPOKEN_TEXT_LIMIT)}`,
+        signal,
+      );
+    }
   }
 
   private async newThread(signal: AbortSignal) {

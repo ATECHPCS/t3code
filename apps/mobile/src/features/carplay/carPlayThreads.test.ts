@@ -55,6 +55,33 @@ describe("selectCarPlayThreads", () => {
   });
 });
 
+describe("selectCarPlayThreads with recent threads", () => {
+  it("lists waiting threads first, then recent top-level threads newest first", () => {
+    const parentId = ThreadId.make("old");
+    const threads = selectCarPlayThreads(
+      [
+        shell("old", "2026-12-07T08:00:00.000Z"),
+        shell("new", "2026-12-07T11:00:00.000Z"),
+        shell("asks", "2026-12-07T09:00:00.000Z", { hasPendingUserInput: true }),
+        shell("child", "2026-12-07T12:00:00.000Z", {
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: parentId,
+            relationshipToParent: "subagent",
+          },
+        }),
+        shell("gone", "2026-12-07T12:00:00.000Z", { archivedAt: "2026-12-07T12:00:00.000Z" }),
+      ],
+      new Map([[`${environmentId}/${projectId}`, "t3code"]]),
+    );
+    expect(threads.map((thread) => [thread.threadId, thread.state])).toEqual([
+      ["asks", "input"],
+      ["new", "idle"],
+      ["old", "idle"],
+    ]);
+  });
+});
+
 describe("recentCarPlayProjects", () => {
   it("orders projects by their newest thread and leaves out archived ones", () => {
     const project = (id: string, updatedAt: string, archivedAt: string | null = null) => ({

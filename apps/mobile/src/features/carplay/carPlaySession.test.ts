@@ -20,6 +20,7 @@ const thread: CarPlayThread = {
   project: "t3code",
   state: "approval",
   waitingSince: "2026-12-07T10:00:00.000Z",
+  updatedAt: "2026-12-07T10:00:00.000Z",
 };
 
 const project: CarPlayProject = {
@@ -41,6 +42,7 @@ const approvalDetail: CarPlayThreadDetail = {
   approval: { ...thread, approval },
   userInput: null,
   latestMessage: null,
+  history: [],
 };
 
 /**
@@ -162,7 +164,12 @@ describe("CarPlaySession", () => {
   it("sends a quick reply picked from the list", async () => {
     const { session, calls } = car({
       home: "next",
-      detail: { approval: null, userInput: null, latestMessage: "**Done.** Tests pass." },
+      detail: {
+        approval: null,
+        userInput: null,
+        latestMessage: "**Done.** Tests pass.",
+        history: [],
+      },
       taps: { "Fix login. Done. Tests pass.": "quick" },
       choose: () => "1",
     });
@@ -173,7 +180,7 @@ describe("CarPlaySession", () => {
   it("sends a dictated reply after it is read back and confirmed", async () => {
     const { session, spoken, calls } = car({
       home: "next",
-      detail: { approval: null, userInput: null, latestMessage: "Done." },
+      detail: { approval: null, userInput: null, latestMessage: "Done.", history: [] },
       taps: { "Fix login. Done.": "reply" },
       heard: [
         { type: "speech", transcript: "Now open a PR" },
@@ -183,6 +190,26 @@ describe("CarPlaySession", () => {
     await session.start();
     expect(spoken).toContain("You said: Now open a PR. Send it?");
     expect(calls).toEqual(["send:Now open a PR"]);
+  });
+
+  it("reads a message picked from History, then still takes a reply", async () => {
+    const { session, spoken, calls } = car({
+      home: "next",
+      detail: {
+        approval: null,
+        userInput: null,
+        latestMessage: "Done.",
+        history: [
+          { role: "assistant", text: "Done." },
+          { role: "user", text: "Run the tests" },
+        ],
+      },
+      taps: { "Fix login. Done.": "history", "You: Run the tests": "quick" },
+      choose: (title) => (title === "History" ? "1" : "0"),
+    });
+    await session.start();
+    expect(spoken).toContain("You: Run the tests");
+    expect(calls).toEqual(["send:continue"]);
   });
 
   it("starts a thread in a recent project from dictation", async () => {
@@ -202,7 +229,7 @@ describe("CarPlaySession", () => {
     const { session, calls } = car({
       home: "next",
       taps: {},
-      detail: { approval: null, userInput: null, latestMessage: "Done." },
+      detail: { approval: null, userInput: null, latestMessage: "Done.", history: [] },
     });
     const run = session.start();
     session.stop();
