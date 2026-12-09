@@ -10,11 +10,11 @@ enum VoiceAudioError: LocalizedError {
   var errorDescription: String? {
     switch self {
     case .microphoneDenied:
-      return "T3 Code needs microphone access. Allow it in Settings on your iPhone."
+      return "\(appDisplayName) needs microphone access. Allow it in Settings on your iPhone."
     case .speechUnavailable:
       return "Speech recognition isn't available on this iPhone."
     case .listenerBusy:
-      return "T3 Code is already listening."
+      return "\(appDisplayName) is already listening."
     }
   }
 }

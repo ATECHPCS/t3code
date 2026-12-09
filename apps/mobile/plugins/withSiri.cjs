@@ -2,7 +2,7 @@
 
 // Fork-only Siri intents (modules/t3-siri): compiles the app-target file that holds the App
 // Intents (Siri only finds them there) and starts React Native for a background launch
-// (withHeadlessReactApp), and adds "T3 Code" as a spoken name for the fork's app.
+// (withHeadlessReactApp), and adds the app name as a spoken name for Siri.
 
 const path = require("node:path");
 const { withInfoPlist } = require("expo/config-plugins");

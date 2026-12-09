@@ -44,7 +44,7 @@ enum T3QuickActions {
   /// A silent failure would leave the user thinking the agent got the answer.
   private static func reportFailure(_ message: String, environmentId: String, threadId: String) async {
     let content = UNMutableNotificationContent()
-    content.title = "T3 Code couldn't send that"
+    content.title = "\(appDisplayName) couldn't send that"
     content.body = message
     content.userInfo = ["body": ["environmentId": environmentId, "threadId": threadId]]
     let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)

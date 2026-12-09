@@ -19,9 +19,9 @@ public enum SiriBridgeError: LocalizedError {
   public var errorDescription: String? {
     switch self {
     case .appNotReady:
-      return "T3 Code didn't finish starting."
+      return "\(appDisplayName) didn't finish starting."
     case .timedOut:
-      return "T3 Code took too long to answer."
+      return "\(appDisplayName) took too long to answer."
     case let .failed(message):
       return message
     }

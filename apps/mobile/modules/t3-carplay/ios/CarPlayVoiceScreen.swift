@@ -43,11 +43,11 @@ final class CarPlayVoiceScreen: NSObject, CPInterfaceControllerDelegate {
   }
 
   func showStarting() {
-    showPrompt(VoicePrompt(title: "Starting T3 Code…", listening: false, buttons: []))
+    showPrompt(VoicePrompt(title: "Starting \(appDisplayName)…", listening: false, buttons: []))
   }
 
   func showUnavailable() {
-    showPrompt(VoicePrompt(title: "T3 Code isn't ready yet", listening: false, buttons: []))
+    showPrompt(VoicePrompt(title: "\(appDisplayName) isn't ready yet", listening: false, buttons: []))
   }
 
   /// Shows a prompt. Switching only between listening and idle keeps the

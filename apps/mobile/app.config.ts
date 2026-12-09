@@ -16,7 +16,7 @@ const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 // to it; the app registers with each server directly instead (extra.directPush).
 const isForkBuild = repoEnv.T3CODE_FORK === "1";
 const FORK = {
-  appName: repoEnv.T3CODE_FORK_APP_NAME ?? "T3 Code AT",
+  appName: repoEnv.T3CODE_FORK_APP_NAME ?? "BeBot Code",
   scheme: "t3code-at",
   bundleIdentifier: repoEnv.T3CODE_FORK_BUNDLE_ID ?? "com.andersontech.t3code",
   appleTeamId: repoEnv.T3CODE_FORK_APPLE_TEAM_ID ?? "",
@@ -128,6 +128,8 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const baseVariant = VARIANT_CONFIG[APP_VARIANT];
+// The name iOS shows in permission prompts and widget pickers.
+const productName = isForkBuild ? FORK.appName : "T3 Code";
 const variant = isForkBuild
   ? {
       ...baseVariant,
@@ -166,7 +168,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "SubscriptionUsage",
         displayName: "Subscription usage",
-        description: "Subscription quotas from your connected T3 Code environments.",
+        description: `Subscription quotas from your connected ${productName} environments.`,
         ios: {
           configuration: {
             title: "Subscription usage",
@@ -218,7 +220,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "AgentActivity",
         displayName: "Agent Activity",
-        description: "Shows the current state of active T3 Code agents.",
+        description: `Shows the current state of active ${productName} agents.`,
         android: null,
         ios: {
           supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"],
@@ -255,6 +257,10 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   },
 ];
 
+const siriPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
+  "./plugins/withSiri.cjs",
+  { spokenName: FORK.appName },
+];
 const carPlayPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   "./plugins/withCarPlay.cjs",
   { entitlement: repoEnv.T3CODE_FORK_CARPLAY_ENTITLEMENT === "1" },
@@ -310,12 +316,10 @@ const config: ExpoConfig = {
       NSAppTransportSecurity: {
         NSAllowsArbitraryLoads: true,
       },
-      NSLocalNetworkUsageDescription:
-        "Allow T3 Code to connect to T3 Code servers on your local network or tailnet.",
+      NSLocalNetworkUsageDescription: `Allow ${productName} to connect to T3 Code servers on your local network or tailnet.`,
       // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
       UIViewControllerBasedStatusBarAppearance: true,
-      NSPhotoLibraryAddUsageDescription:
-        "Allow T3 Code to save images and videos to your photo library.",
+      NSPhotoLibraryAddUsageDescription: `Allow ${productName} to save images and videos to your photo library.`,
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
@@ -443,7 +447,7 @@ const config: ExpoConfig = {
     [
       "expo-audio",
       {
-        microphonePermission: "Allow T3 Code to use your microphone for voice input.",
+        microphonePermission: `Allow ${productName} to use your microphone for voice input.`,
         recordAudioAndroid: true,
         enableBackgroundPlayback: true,
         enableBackgroundRecording: false,
@@ -452,8 +456,7 @@ const config: ExpoConfig = {
     [
       "expo-camera",
       {
-        cameraPermission:
-          "Allow T3 Code to use your camera to scan pairing QR codes and take photos to attach.",
+        cameraPermission: `Allow ${productName} to use your camera to scan pairing QR codes and take photos to attach.`,
         microphonePermission: false,
         barcodeScannerEnabled: true,
         recordAudioAndroid: false,
@@ -464,7 +467,7 @@ const config: ExpoConfig = {
       {
         photosPermission: false,
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
-        microphonePermission: "Allow T3 Code to use your microphone for voice input.",
+        microphonePermission: `Allow ${productName} to use your microphone for voice input.`,
       },
     ],
     [
@@ -513,7 +516,7 @@ const config: ExpoConfig = {
     "./plugins/withAndroidTabletOrientation.cjs",
     "./plugins/withAndroidFreshLaunchIntent.cjs",
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
-    ...(isForkBuild ? ["./plugins/withSiri.cjs"] : []),
+    ...(isForkBuild ? [siriPlugin] : []),
     // The entitlement waits for Apple's grant: a device build fails to sign while the profile lacks it.
     ...(isForkBuild ? [carPlayPlugin] : []),
   ],
