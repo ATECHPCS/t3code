@@ -49,6 +49,8 @@ export interface CarPlayNativeModule {
   stopListening(buttonId: string, keepTranscript: boolean): Promise<void>;
   /** Pushes a tappable list; null when the driver backs out. */
   choose(title: string, choices: ReadonlyArray<CarPlayListChoice>): Promise<string | null>;
+  /** Apple's on-device model shortens a reply for reading aloud; null when it can't run. */
+  summarize(text: string): Promise<string | null>;
   /** Releases the audio session; CarPlay asks voice apps not to hold it idle. */
   endConversation(): Promise<void>;
   addListener<Name extends keyof CarPlayNativeEvents>(

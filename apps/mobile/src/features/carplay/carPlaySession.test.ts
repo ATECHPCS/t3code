@@ -56,6 +56,7 @@ function car(input: {
   readonly heard?: ReadonlyArray<CarPlayListenOutcome>;
   readonly taps?: Readonly<Record<string, string>>;
   readonly choose?: (title: string, choices: ReadonlyArray<CarPlayListChoice>) => string | null;
+  readonly summary?: string;
 }) {
   const spoken: string[] = [];
   const calls: string[] = [];
@@ -84,6 +85,7 @@ function car(input: {
         return input.choose?.(title, choices) ?? null;
       },
       endConversation: async () => {},
+      summarize: async () => input.summary ?? null,
     },
     threads: () => [thread],
     watchThreads: () => () => {},
@@ -209,6 +211,22 @@ describe("CarPlaySession", () => {
     });
     await session.start();
     expect(spoken).toContain("You: Run the tests");
+    expect(calls).toEqual(["send:continue"]);
+  });
+
+  it("reads a long reply as a summary, and Full reads all of it", async () => {
+    const long =
+      "Done. The login tests were flaky because the session cookie expired mid-run. The login tests were flaky because the session cookie expired mid-run. The login tests were flaky because the session cookie expired mid-run. The login tests were flaky because the session cookie expired mid-run. The login tests were flaky because the session cookie expired mid-run.";
+    const { session, spoken, calls } = car({
+      home: "next",
+      detail: { approval: null, userInput: null, latestMessage: long, history: [] },
+      summary: "Fixed the flaky login tests. Nothing needed from you.",
+      taps: { "Fix login. Fixed the flaky": "full", "Done. The login": "quick" },
+      choose: () => "0",
+    });
+    await session.start();
+    expect(spoken).toContain("Fix login. Fixed the flaky login tests. Nothing needed from you.");
+    expect(spoken).toContain(long);
     expect(calls).toEqual(["send:continue"]);
   });
 

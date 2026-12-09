@@ -62,6 +62,9 @@ const BUTTON = {
   get history() {
     return button("history", m(msg("History")), "clock.arrow.circlepath");
   },
+  get full() {
+    return button("full", m(msg({ context: "reads the whole message" })`Full`), "text.alignleft");
+  },
   get quick() {
     return button("quick", m(msg("Quick reply")), "text.bubble");
   },
@@ -79,6 +82,12 @@ const ANSWER_LISTEN = { endSilenceMs: 1200, startTimeoutMs: 7000, maxDurationMs:
 const DICTATION_LISTEN = { endSilenceMs: 2000, startTimeoutMs: 8000, maxDurationMs: 90_000 };
 /** A thread screen nobody answers goes back home; the voice root has no back button. */
 const THREAD_IDLE_MS = 60_000;
+/** Replies shorter than this are read as written. */
+const SUMMARY_MIN_CHARS = 280;
+/** The on-device model usually answers in 1-2 s; past this the reply is read as written. */
+const SUMMARY_TIMEOUT_MS = 6000;
+/** Full reads more than the default read-out, still bounded for the car. */
+const FULL_TEXT_LIMIT = 2500;
 
 /** An approval is answered on the thread that asked, which may be a child of the listed one. */
 export interface CarPlayApproval {
@@ -104,6 +113,7 @@ type CarPlayNative = Pick<
   | "stopListening"
   | "choose"
   | "endConversation"
+  | "summarize"
 >;
 
 export interface CarPlaySessionDependencies {
@@ -364,17 +374,28 @@ export class CarPlaySession {
     detail: CarPlayThreadDetail,
     signal: AbortSignal,
   ) {
-    const buttons =
-      detail.history.length > 0
-        ? [BUTTON.reply, BUTTON.quick, BUTTON.history]
-        : [BUTTON.reply, BUTTON.quick];
+    const full = detail.latestMessage ? speakableText(detail.latestMessage, FULL_TEXT_LIMIT) : null;
+    this.prompt(thread.title, []);
+    const summary =
+      full !== null && full.length >= SUMMARY_MIN_CHARS
+        ? await this.summarize(detail.latestMessage!)
+        : null;
+    if (signal.aborted) throw cancelled();
+    const buttons = [BUTTON.reply, BUTTON.quick];
+    if (summary !== null) buttons.push(BUTTON.full);
+    if (detail.history.length > 0) buttons.push(BUTTON.history);
     this.prompt(thread.title, buttons);
-    const body = detail.latestMessage
-      ? speakableText(detail.latestMessage, CARPLAY_SPOKEN_TEXT_LIMIT)
-      : m(msg("No agent reply yet."));
+    const body =
+      summary ??
+      (detail.latestMessage
+        ? speakableText(detail.latestMessage, CARPLAY_SPOKEN_TEXT_LIMIT)
+        : m(msg("No agent reply yet.")));
     const question = detail.userInput ? ` ${spokenQuestion(detail.userInput.questions)}` : "";
     await this.say(`${thread.title}. ${body}${question}`, signal);
-    const reply = await this.takeReply(thread.title, [], signal, detail.history);
+    const reply = await this.takeReply(thread.title, [], signal, {
+      [BUTTON.history.id]: () => this.readHistory(detail.history, signal),
+      [BUTTON.full.id]: () => this.say(full ?? "", signal),
+    });
     if (reply === null) return;
     if (
       reply.dictated &&
@@ -389,18 +410,34 @@ export class CarPlaySession {
     await this.act(() => this.deps.sendMessage(thread, reply.text), m(msg("Sent.")), signal);
   }
 
+  /** Null when the on-device model is missing, fails or is slow. */
+  private async summarize(text: string): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), SUMMARY_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([this.deps.native.summarize(text).catch(() => null), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Waits for Reply (dictation) or Quick reply (a list); null when the driver backs out. */
   private async takeReply(
     title: string,
     options: ReadonlyArray<string>,
     signal: AbortSignal,
-    history: ReadonlyArray<CarPlayHistoryEntry> = [],
+    /** Buttons that read something, then wait for the next tap. */
+    extras: Readonly<Record<string, () => Promise<void>>> = {},
   ): Promise<{ readonly text: string; readonly dictated: boolean } | null> {
     const buttons = this.shown.buttons;
     await this.release();
     let tapped = this.takePendingButton() ?? (await this.waitForButton(signal, THREAD_IDLE_MS));
-    while (tapped === BUTTON.history.id) {
-      await this.readHistory(history, signal);
+    for (;;) {
+      const extra = tapped === null ? undefined : extras[tapped];
+      if (!extra) break;
+      await extra();
       this.prompt(title, buttons);
       await this.release();
       tapped = this.takePendingButton() ?? (await this.waitForButton(signal, THREAD_IDLE_MS));

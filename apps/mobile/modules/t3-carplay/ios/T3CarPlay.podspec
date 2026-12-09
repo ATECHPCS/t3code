@@ -13,6 +13,8 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
   s.frameworks = 'AVFoundation', 'CarPlay', 'Speech'
+  # iOS 26 only; weak so the app still launches on older iOS.
+  s.weak_frameworks = 'FoundationModels'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
   }

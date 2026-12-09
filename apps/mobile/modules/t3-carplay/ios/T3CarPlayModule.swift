@@ -82,6 +82,10 @@ public final class T3CarPlayModule: Module {
       await Self.choose(title: title, choices: choices)
     }
 
+    AsyncFunction("summarize") { (text: String) async -> String? in
+      await ReplySummarizer.summarize(text)
+    }
+
     AsyncFunction("endConversation") {
       VoiceAudioSession.deactivate()
     }.runOnQueue(.main)
