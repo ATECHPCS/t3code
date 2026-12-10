@@ -1,13 +1,13 @@
 {
   "fill": {
-    "automatic-gradient": "display-p3:0.16863,0.18431,0.61961,1.00000"
+    "automatic-gradient": "display-p3:0.20000,0.22000,0.72000,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
           "image-name": "glyphs.svg",
-          "name": "Element tile",
+          "name": "Bc",
           "position": {
             "scale": 1,
             "translation-in-points": [
