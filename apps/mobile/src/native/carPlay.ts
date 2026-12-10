@@ -29,6 +29,8 @@ export interface CarPlayListChoice {
   readonly key: string;
   readonly title: string;
   readonly detail: string | null;
+  /** A colored status dot before the title: needs you, working, or done. */
+  readonly dot: "attention" | "working" | "done" | null;
 }
 
 export interface CarPlayNativeEvents {

@@ -2,6 +2,7 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import type {
   ThreadPendingApproval,
   ThreadUserInputQuestion,
@@ -45,17 +46,33 @@ export function quickReplies(saved: ReadonlyArray<string> | undefined): Readonly
   return (saved ?? DEFAULT_QUICK_REPLIES).map((reply) => reply.trim()).filter(Boolean);
 }
 
-/** Waiting threads carry what they need; recent ones say whether an agent is working. */
+/**
+ * Waiting threads carry what they need; the others say whether an agent is
+ * working, finished a run the driver hasn't seen yet (done), or is quiet (idle).
+ */
 export interface CarPlayThread extends Omit<WaitingThread, "state"> {
-  readonly state: WaitingThread["state"] | "working" | "idle";
+  readonly state: WaitingThread["state"] | "working" | "done" | "idle";
   readonly updatedAt: string;
 }
+
+/** The status dot each list row carries, in the colors of the app's thread list. */
+export type CarPlayThreadDot = "attention" | "working" | "done" | null;
+
+export function carPlayThreadDot(thread: CarPlayThread): CarPlayThreadDot {
+  if (isWaiting(thread)) return "attention";
+  if (thread.state === "working") return "working";
+  if (thread.state === "done") return "done";
+  return null;
+}
+
+const OTHER_STATE_ORDER = { working: 0, done: 1, idle: 2 } as const;
 
 export const isWaiting = (thread: CarPlayThread) =>
   thread.state === "approval" || thread.state === "input";
 
 /**
- * Threads waiting on the driver first, then the most recently active others.
+ * Threads waiting on the driver first, then working ones, then ones that
+ * finished since the driver last looked, then the most recently active rest.
  * Child threads appear only while they wait, so the list stays short.
  */
 export function selectCarPlayThreads(
@@ -76,18 +93,26 @@ export function selectCarPlayThreads(
         shell.lineage.parentThreadId === null &&
         !waitingKeys.has(`${shell.environmentId}/${shell.id}`),
     )
-    .sort((a, b) => compareTimestamps(b.updatedAt, a.updatedAt))
-    .slice(0, Math.max(0, limit - waiting.length))
-    .map((shell) => ({
+    .map((shell): CarPlayThread & { readonly state: keyof typeof OTHER_STATE_ORDER } => ({
       key: `${shell.environmentId}/${shell.id}`,
       environmentId: shell.environmentId,
       threadId: shell.id,
       title: shell.title.trim() || m(msg("Untitled thread")),
       project: projectTitles.get(`${shell.environmentId}/${shell.projectId}`) ?? null,
-      state: threadRuntimeIsActive(shell.runtime) ? "working" : "idle",
+      state: threadRuntimeIsActive(shell.runtime)
+        ? "working"
+        : hasUnseenCompletion(shell)
+          ? "done"
+          : "idle",
       waitingSince: shell.updatedAt,
       updatedAt: shell.updatedAt,
-    }));
+    }))
+    .sort(
+      (a, b) =>
+        OTHER_STATE_ORDER[a.state] - OTHER_STATE_ORDER[b.state] ||
+        compareTimestamps(b.updatedAt, a.updatedAt),
+    )
+    .slice(0, Math.max(0, limit - waiting.length));
   return [...waiting, ...recent];
 }
 
@@ -97,7 +122,11 @@ export function carPlayThreadDetail(thread: CarPlayThread, nowMs = Date.now()): 
     return waitingThreadDetail({ ...thread, state: thread.state });
   }
   const parts = [
-    thread.state === "working" ? m(msg("Working")) : relativeTime(thread.updatedAt, nowMs),
+    thread.state === "working"
+      ? m(msg("Working"))
+      : thread.state === "done"
+        ? m(msg`Done ${{ when: relativeTime(thread.updatedAt, nowMs) }}`)
+        : relativeTime(thread.updatedAt, nowMs),
     thread.project,
   ];
   return parts.filter(Boolean).join(" · ");
@@ -127,19 +156,52 @@ export function conversationHistory(
   return entries;
 }
 
-/** Home's title and first words. */
-export function spokenThreadSummary(all: ReadonlyArray<CarPlayThread>): string {
-  const threads = all.filter(isWaiting);
-  if (threads.length === 0) return m(msg("Nothing is waiting on you."));
-  return m(
+export interface CarPlayHomeSummary {
+  /** Shown on the voice screen: a colored dot per group, like the app's thread list. */
+  readonly title: string;
+  /** Read aloud; the dots are left out. */
+  readonly spoken: string;
+}
+
+/** Home's title and first words: who needs the driver, what is working, what just finished. */
+export function carPlayHomeSummary(all: ReadonlyArray<CarPlayThread>): CarPlayHomeSummary {
+  const waiting = all.filter(isWaiting).length;
+  const working = all.filter((thread) => thread.state === "working").length;
+  const done = all.filter((thread) => thread.state === "done").length;
+  if (waiting + working + done === 0) {
+    const quiet = m(msg("No agents are working."));
+    return { title: quiet, spoken: quiet };
+  }
+  const needsYou = m(
     msg`${plural(
-      { count: threads.length },
+      { count: waiting },
       {
-        one: part`${{ count: threads.length }} thread needs you.`,
-        other: part`${{ count: threads.length }} threads need you.`,
+        one: part`${{ count: waiting }} thread needs you.`,
+        other: part`${{ count: waiting }} threads need you.`,
       },
     )}`,
   );
+  const workingLabel = m(
+    msg({ context: "number of agent threads still running" })`${{ count: working }} working`,
+  );
+  const doneLabel = m(
+    msg({ context: "number of agent threads that finished" })`${{ count: done }} done`,
+  );
+  const titleParts: string[] = [];
+  const spokenParts: string[] = [];
+  if (waiting > 0) {
+    titleParts.push(`🟠 ${needsYou.replace(/\.$/, "")}`);
+    spokenParts.push(needsYou);
+  }
+  if (working > 0) {
+    titleParts.push(`🔵 ${workingLabel}`);
+    spokenParts.push(`${workingLabel}.`);
+  }
+  if (done > 0) {
+    titleParts.push(`🟢 ${doneLabel}`);
+    spokenParts.push(`${doneLabel}.`);
+  }
+  return { title: titleParts.join("   "), spoken: spokenParts.join(" ") };
 }
 
 export interface CarPlayProject {

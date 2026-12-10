@@ -23,6 +23,7 @@ struct ListChoiceRecord: Record {
   @Field var key: String = ""
   @Field var title: String = ""
   @Field var detail: String?
+  @Field var dot: String?
 }
 
 /// JS side of the CarPlay screen; the conversation lives in
@@ -119,7 +120,7 @@ public final class T3CarPlayModule: Module {
   private static func choose(title: String, choices: [ListChoiceRecord]) async -> String? {
     guard let screen = T3CarPlayBridge.shared.screen else { return nil }
     return await screen.choose(title: title, choices: choices.map {
-      CarPlayListChoice(key: $0.key, title: $0.title, detail: $0.detail)
+      CarPlayListChoice(key: $0.key, title: $0.title, detail: $0.detail, dot: $0.dot.flatMap(CarPlayListDot.init(rawValue:)))
     })
   }
 }

@@ -117,8 +117,13 @@ describe("CarPlaySession", () => {
     expect(spoken).toEqual(["1 thread needs you.", "1 thread needs you."]);
     expect(lists).toEqual([
       [
-        { key: NEW_THREAD_KEY, title: "New thread", detail: null },
-        { key: thread.key, title: "Fix login", detail: "Needs approval · t3code" },
+        { key: NEW_THREAD_KEY, title: "New thread", detail: null, dot: null },
+        {
+          key: thread.key,
+          title: "Fix login",
+          detail: "Needs approval · t3code",
+          dot: "attention",
+        },
       ],
     ]);
   });

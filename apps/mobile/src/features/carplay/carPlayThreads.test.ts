@@ -11,6 +11,8 @@ import {
 
 import { makeThreadShellFixture } from "../../test-fixtures";
 import {
+  carPlayHomeSummary,
+  carPlayThreadDot,
   DEFAULT_QUICK_REPLIES,
   latestAgentMessage,
   parseSpokenYesNo,
@@ -79,6 +81,54 @@ describe("selectCarPlayThreads with recent threads", () => {
       ["new", "idle"],
       ["old", "idle"],
     ]);
+  });
+});
+
+describe("working and done threads", () => {
+  const projects = new Map([[`${environmentId}/${projectId}`, "t3code"]]);
+  const run = (completedAt: string) =>
+    ({ status: "completed", completedAt }) as unknown as NonNullable<
+      Parameters<typeof shell>[2]
+    >["latestRun"];
+  const threads = selectCarPlayThreads(
+    [
+      shell("quiet", "2026-12-07T12:00:00.000Z", {
+        latestRun: run("2026-12-07T09:00:00.000Z"),
+        lastVisitedAt: "2026-12-07T10:00:00.000Z",
+      }),
+      shell("finished", "2026-12-07T11:00:00.000Z", {
+        latestRun: run("2026-12-07T11:00:00.000Z"),
+        lastVisitedAt: "2026-12-07T10:00:00.000Z",
+      }),
+      shell("busy", "2026-12-07T08:00:00.000Z", {
+        runtime: { status: "running" } as unknown as NonNullable<
+          Parameters<typeof shell>[2]
+        >["runtime"],
+      }),
+      shell("asks", "2026-12-07T07:00:00.000Z", { hasPendingApprovals: true }),
+    ],
+    projects,
+  );
+
+  it("lists waiting, then working, then done, then the rest", () => {
+    expect(threads.map((thread) => [thread.threadId, thread.state])).toEqual([
+      ["asks", "approval"],
+      ["busy", "working"],
+      ["finished", "done"],
+      ["quiet", "idle"],
+    ]);
+    expect(threads.map(carPlayThreadDot)).toEqual(["attention", "working", "done", null]);
+  });
+
+  it("shows colored dots on home and reads the counts without them", () => {
+    expect(carPlayHomeSummary(threads)).toEqual({
+      title: "🟠 1 thread needs you   🔵 1 working   🟢 1 done",
+      spoken: "1 thread needs you. 1 working. 1 done.",
+    });
+    expect(carPlayHomeSummary(threads.slice(3))).toEqual({
+      title: "No agents are working.",
+      spoken: "No agents are working.",
+    });
   });
 });
 

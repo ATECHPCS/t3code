@@ -13848,5 +13848,9 @@
   "297f415036fbc412": "History",
   "8032265dfba9b7e8": "You",
   "1ebe9fef54dbb702": "Agent",
-  "e2812458e1855b59": "Full"
+  "e2812458e1855b59": "Full",
+  "f3f829fca9b78db4": ["Done ", ["when"]],
+  "38b0bf38be05fd3a": "No agents are working.",
+  "3073bf34c08e322e": [["count"], " working"],
+  "9de7159600055f33": [["count"], " done"]
 }

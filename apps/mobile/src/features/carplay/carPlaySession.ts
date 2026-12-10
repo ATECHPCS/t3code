@@ -15,6 +15,8 @@ import type {
 import {
   CARPLAY_SPOKEN_TEXT_LIMIT,
   canDecideByVoice,
+  carPlayHomeSummary,
+  carPlayThreadDot,
   carPlayThreadDetail,
   isWaiting,
   parseSpokenYesNo,
@@ -22,7 +24,6 @@ import {
   spokenApproval,
   spokenApprovalConfirmation,
   spokenQuestion,
-  spokenThreadSummary,
   spokenUserInputAnswers,
   type CarPlayHistoryEntry,
   type CarPlayProject,
@@ -147,10 +148,10 @@ const message = (error: unknown) =>
   error instanceof Error && error.message ? error.message : m(msg("Something went wrong."));
 
 /**
- * One CarPlay connection, voice first. Home speaks how many threads need the
- * driver and offers Threads (New thread, the waiting threads, then recent ones)
- * and Next (the newest waiting thread). A thread reads its request or latest
- * reply aloud and takes the answer from the screen's buttons or by voice.
+ * One CarPlay connection, voice first. Home shows and speaks how many threads
+ * need the driver, are working and are done, and offers Threads and Next (the
+ * newest waiting thread). A thread reads its request or latest reply aloud and
+ * takes the answer from the screen's buttons or by voice.
  */
 export class CarPlaySession {
   private abort: AbortController | null = null;
@@ -212,12 +213,12 @@ export class CarPlaySession {
   private async home(signal: AbortSignal) {
     const showHome = () => {
       const threads = this.deps.threads();
-      const summary = spokenThreadSummary(threads);
+      const summary = carPlayHomeSummary(threads);
       this.prompt(
-        summary,
+        summary.title,
         threads.some(isWaiting) ? [BUTTON.threads, BUTTON.next] : [BUTTON.threads],
       );
-      return summary;
+      return summary.spoken;
     };
     await this.say(showHome(), signal);
     await this.release();
@@ -239,11 +240,12 @@ export class CarPlaySession {
     }
     if (tapped !== BUTTON.threads.id) return;
     const key = await this.deps.native.choose(m(msg("Threads")), [
-      { key: NEW_THREAD_KEY, title: m(msg("New thread")), detail: null },
+      { key: NEW_THREAD_KEY, title: m(msg("New thread")), detail: null, dot: null },
       ...threads.map((thread) => ({
         key: thread.key,
         title: thread.title,
         detail: carPlayThreadDetail(thread),
+        dot: carPlayThreadDot(thread),
       })),
     ]);
     if (signal.aborted) throw cancelled();
@@ -446,7 +448,12 @@ export class CarPlaySession {
       const choices = [...options, ...this.deps.quickReplies()];
       const key = await this.deps.native.choose(
         m(msg("Quick reply")),
-        choices.map((text, index) => ({ key: String(index), title: text, detail: null })),
+        choices.map((text, index) => ({
+          key: String(index),
+          title: text,
+          detail: null,
+          dot: null,
+        })),
       );
       if (signal.aborted) throw cancelled();
       const text = key === null ? undefined : choices[Number(key)];
@@ -469,6 +476,7 @@ export class CarPlaySession {
         key: String(index),
         title: entry.role === "user" ? you : agent,
         detail: speakableText(entry.text, 120),
+        dot: null,
       })),
     );
     if (signal.aborted) throw cancelled();
@@ -490,7 +498,12 @@ export class CarPlaySession {
     }
     const key = await this.deps.native.choose(
       m(msg("New thread")),
-      projects.map((project) => ({ key: project.key, title: project.title, detail: null })),
+      projects.map((project) => ({
+        key: project.key,
+        title: project.title,
+        detail: null,
+        dot: null,
+      })),
     );
     if (signal.aborted) throw cancelled();
     const project = projects.find((candidate) => candidate.key === key);

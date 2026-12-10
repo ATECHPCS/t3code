@@ -13,10 +13,32 @@ struct VoicePrompt: Equatable {
   let buttons: [VoicePromptButton]
 }
 
+/// A row's status dot, in the colors of the app's thread list.
+enum CarPlayListDot: String {
+  case attention
+  case working
+  case done
+
+  private var color: UIColor {
+    switch self {
+    case .attention: return .systemOrange
+    case .working: return .systemBlue
+    case .done: return .systemGreen
+    }
+  }
+
+  var image: UIImage? {
+    let configuration = UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)
+    return UIImage(systemName: "circle.fill", withConfiguration: configuration)?
+      .withTintColor(color, renderingMode: .alwaysOriginal)
+  }
+}
+
 struct CarPlayListChoice {
   let key: String
   let title: String
   let detail: String?
+  let dot: CarPlayListDot?
 }
 
 /// The CarPlay screen of one connection: the root is a voice control template
@@ -75,7 +97,7 @@ final class CarPlayVoiceScreen: NSObject, CPInterfaceControllerDelegate {
   func choose(title: String, choices: [CarPlayListChoice]) async -> String? {
     resolveChoice(nil)
     let items = choices.prefix(CPListTemplate.maximumItemCount).map { choice in
-      let item = CPListItem(text: choice.title, detailText: choice.detail)
+      let item = CPListItem(text: choice.title, detailText: choice.detail, image: choice.dot?.image)
       item.handler = { [weak self] _, completion in
         self?.resolveChoice(choice.key)
         completion()
