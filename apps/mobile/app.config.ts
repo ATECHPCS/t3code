@@ -136,6 +136,12 @@ const variant = isForkBuild
       appName: FORK.appName,
       scheme: FORK.scheme,
       iosBundleIdentifier: FORK.bundleIdentifier,
+      // "Bc", a periodic-table tile for BeBot Code.
+      assets: {
+        ...baseVariant.assets,
+        appIcon: fromRepoRoot("assets/fork/bebot-ios-1024.png"),
+        iosIcon: fromRepoRoot("assets/fork/app-icon.icon"),
+      },
     }
   : baseVariant;
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
